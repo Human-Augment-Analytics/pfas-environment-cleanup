@@ -101,7 +101,94 @@ class Store:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT NOT NULL)"
         )
+        for table in ("workflows", "workflow_submissions", "measurements"):
+            self.db.execute(
+                f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, data TEXT NOT NULL)"
+            )
         self.db.commit()
+
+    def workflows(self, candidate: str) -> list[str]:
+        with self.lock:
+            return [
+                row[0]
+                for row in self.db.execute(
+                    "SELECT id FROM workflows WHERE json_extract(data, '$.candidate')=? ORDER BY rowid DESC",
+                    (candidate,),
+                )
+            ]
+
+    def workflow(self, id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT data FROM workflows WHERE id=?", (id,)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def workflow_children(self, id: str) -> list[str]:
+        with self.lock:
+            return [
+                row[0]
+                for row in self.db.execute(
+                    "SELECT id FROM workflows WHERE json_extract(data, '$.specification.parent')=? ORDER BY rowid",
+                    (id,),
+                )
+            ]
+
+    def workflow_submission(self, id: str) -> str | None:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT data FROM workflow_submissions WHERE id=?",
+                (id,),
+            ).fetchone()
+        return row[0] if row else None
+
+    def publish_workflow(
+        self,
+        submission_id: str,
+        workflow: dict,
+        tasks: list[dict],
+        artifacts: dict[str, Path],
+    ) -> None:
+        # Queue readers see the workflow, its receipt and every task after one commit.
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO workflows VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+                (workflow["id"], json.dumps(workflow)),
+            )
+            self.db.execute(
+                "INSERT INTO workflow_submissions VALUES (?, ?)",
+                (submission_id, workflow["id"]),
+            )
+            self.db.executemany(
+                "INSERT INTO tasks VALUES (?, ?)",
+                [(task["id"], json.dumps(task)) for task in tasks],
+            )
+            self.db.executemany(
+                "INSERT INTO artifacts VALUES (?, ?)",
+                [(id, str(path)) for id, path in artifacts.items()],
+            )
+
+    def measurement(self, id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT data FROM measurements WHERE id=?", (id,)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def put_measurement(self, id: str, measurement: dict) -> None:
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO measurements VALUES (?, ?)",
+                (id, json.dumps(measurement)),
+            )
+
+    def matching_measurements(self, signature: str) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT data FROM measurements WHERE json_extract(data, '$.signature')=?",
+                (signature,),
+            ).fetchall()
+        return [json.loads(row[0]) for row in rows]
 
     def recover_running(self) -> None:
         # Local processes died with the server; independent Slurm jobs did not.

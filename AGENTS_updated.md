@@ -81,3 +81,15 @@ Updated 2026-12-01 during the molecular pilot:
   frozen interaction energies separately from relaxed electronic energies and
   experimental binding free energies. Continue independent local work while
   submitted cluster jobs run.
+
+Updated 2026-12-01 during the workflow release:
+
+- Publish a reviewed workflow and all of its ordinary task records together
+  under the existing queue lock. Use the reviewed submission ID to make
+  retries of the submission itself idempotent.
+- Keep resource reservations and observations separately attributable. Require
+  three comparable completed attempts before presenting a provisional estimate,
+  and retain the original accounting scope for each resource metric.
+- Reuse accepted legs and final geometries in dependent calculations. Capture
+  a fresh review for new inputs and preserve the identities of screened poses
+  when sending a subset to a second method.

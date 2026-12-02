@@ -16,6 +16,7 @@ from dashboard.core import config as configuration
 from dashboard.core import execution, models
 from dashboard.core.chemistry import engine_results, engines
 from dashboard.core.chemistry.results import read_calculation_result
+from dashboard.core.jobs import measurements
 from dashboard.core.jobs.persistence import now
 from dashboard.core.slurm.export import write_direct_job
 
@@ -498,6 +499,29 @@ class Scheduler:
             and task.get("scheduler")
         ]
 
+    def attempt_accounting(self, record: models.SchedulerRecord) -> dict:
+        job_id = record["job_id"]
+        if not job_id:
+            return {}
+        try:
+            response = command(
+                [
+                    execution.SACCT_COMMAND,
+                    "-n",
+                    "-P",
+                    "-j",
+                    job_id,
+                    measurements.SACCT_FORMAT,
+                ]
+            )
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        return (
+            measurements.parse_sacct(job_id, response.stdout)
+            if response.returncode == 0
+            else {}
+        )
+
     def import_attempt(
         self, task: models.TaskRecord, record: models.SchedulerRecord
     ) -> None:
@@ -517,9 +541,13 @@ class Scheduler:
                 artifacts[name] = manager.store.register(
                     task["id"] + "-" + name, directory / name
                 )
-        manager.store.update(
+        updated = manager.store.update(
             task["id"], **result, scheduler=record, artifacts=artifacts
         )
+        if task.get("measurement_descriptor"):
+            measurements.observe(
+                manager.store, updated, directory, self.attempt_accounting(record)
+            )
 
     def poll(self, force: bool = False) -> None:
         with self.manager.store.mutation_lock:

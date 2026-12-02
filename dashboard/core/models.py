@@ -129,6 +129,12 @@ class TaskRecord(TypedDict):
     command: list[str]
     image_hash: str | None
     input_hash: str
+    calculation: NotRequired[dict]
+    measurement_descriptor: NotRequired[dict]
+    runtime_signature: NotRequired[str]
+    runtime_evidence: NotRequired[str]
+    resolved_settings: NotRequired[dict[str, str | int]]
+    settings_hash: NotRequired[str]
     source_hash: str
     pseudopotentials: dict[str, str]
     artifacts: dict[str, str]

@@ -11,6 +11,8 @@ import { PubChemLink } from "./PubChemLink";
 import { TaskHistory } from "./TaskHistory";
 import { GeometryViewer } from "./GeometryViewer";
 import { RunControls } from "./RunControls";
+import { WorkflowPanel } from "./WorkflowPanel";
+import type { Catalog, Preset } from "./workflowData";
 import { MolecularControls } from "./MolecularControls";
 export function CandidateDetail({
   candidate,
@@ -20,7 +22,11 @@ export function CandidateDetail({
   runtimes,
   engines,
   versions,
+  presets,
+  catalog,
 }: {
+  presets?: Record<string, Preset>;
+  catalog?: Catalog;
   runtimes?: RuntimeInfo;
   engines?: EngineInventory;
   versions?: InputVersion[];
@@ -206,6 +212,13 @@ export function CandidateDetail({
                   />
                 ),
               )}
+            {live && presets && catalog && (
+              <WorkflowPanel
+                candidate={candidate.id}
+                presets={presets}
+                catalog={catalog}
+              />
+            )}
             {live && engines && (
               <MolecularControls
                 key={candidate.id}

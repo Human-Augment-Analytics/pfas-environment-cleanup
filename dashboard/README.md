@@ -392,3 +392,105 @@ those still require a real cluster allocation. The
 [user guide](../docs/dashboard.md) and [PACE guide](../docs/pace-dashboard.md)
 remain the operational references and will need their paths updated when the
 proposed code moves are implemented.
+
+## Multi-method chemistry workflows
+
+Open a candidate and use **Chemistry workflows**. The frozen interaction
+objective accepts the bundled PF4–β-cyclodextrin complex or a custom XYZ
+with a one-based host/guest atom map. The fragments partition the input and
+retain its coordinates. Specify charge and multiplicity for each leg. The
+preview captures the generated input, command, scientific settings, settings
+hash, target, and reservations for every selected method.
+
+| Workflow operation | Working target and protocol |
+| --- | --- |
+| Frozen interaction | Local xTB GFN2-xTB and PySCF PBE/3-21G. PySCF exposes the SCF cycle limit. |
+| Relaxed electronic binding | Local xTB optimization of complex, host, and guest independently, followed by a reviewed xTB or PySCF energy protocol. |
+| Seeded pose screening | Local xTB optimization of two to six supplied placements with the same atom order and map. Rank accepted poses by frozen interaction energy. Review up to three of the best poses for a second method. |
+| Bounded conformer search | Local CREST with GFN2-xTB, GBSA water, quick mode, a 1 ps trajectory setting and a wall cap of 600 seconds. |
+
+The target catalog shows implemented operations and configured runtime
+evidence for QE, xTB, CREST, CENSO, ORCA, PySCF, and CP2K. Standalone
+molecular jobs continue to use the existing runtime and operation gates.
+Frozen ORCA, CP2K, and QE triplets require target-specific and matched-protocol
+verification before being enabled. The QE preparation, dry-run RAM estimate,
+production, continuation, and export entry points remain available.
+
+Set `PFAS_ENGINE_RUNTIMES` to a TOML file with target and engine sections.
+Supply the executable path, version, supported operations, and completed
+smoke evidence. For example, the local xTB entry declares the operations
+used by the frozen and optimization phases.
+
+```toml
+[local.xtb]
+executable = "/path/to/xtb"
+version = "6.7.1"
+operations = ["single_point", "optimization"]
+smoke_evidence = "Completed local water single point and geometry optimization"
+```
+
+Use `bounded_search_smoke_evidence` in the local CREST entry for the bounded
+search. CREST also needs its xTB dependency on the runtime PATH. Runtime
+evidence applies to the configured target and installed executable.
+
+### Review, submission, and accounting
+
+- `POST /api/workflows/preview` returns a review ID. `POST /api/workflows`
+  consumes that ID and returns the workflow. Repeating the submission is
+  idempotent, including after restart. Reviews are in memory and expire on
+  restart. Input staging precedes one SQLite transaction under the queue lock
+  for the workflow, tasks, artifact references, and receipt.
+- `GET /api/workflows/{id}` reports every leg, acceptance evidence, prior
+  attempts, and measured resources. A retry preview covers unsuccessful
+  terminal legs and retains accepted legs. An advance preview uses accepted
+  optimized coordinates. The next stage is queued after explicit review, and
+  its parent and pose identities are stored so review can resume after a
+  restart. Running local tasks are marked interrupted when necessary and
+  can be explicitly retried.
+- Local observations use GNU time for compute wall time, user plus system
+  CPU-hours, and process peak RSS. The direct Slurm importer can read
+  allocation elapsed time and TotalCPU, batch MaxRSS, and eligible-to-start
+  wait from `sacct` for profiled tasks. Missing measurements are nullable.
+  The dashboard task window is labeled separately when only that duration
+  is known. Native RAM reservations are advisory. QE dry-run memory remains
+  a separate source.
+- Empirical estimates use at least three accepted attempts matched by
+  operation, engine, version, settings, hardware class, ranks, threads,
+  element composition, electron count and multiplicity. Time, CPU and
+  memory samples must share their respective accounting scopes. Local native
+  execution is serial, so the preview sums leg medians for estimated compute
+  elapsed and leaves queue delay unspecified.
+
+### PF4 benchmark and release verification
+
+The **PF4 benchmark** tab also appears in static exports. The dashboard
+recomputes −51.4113 kcal/mol for xTB and −64.9268 kcal/mol for ORCA
+r²SCAN-3c, a spread of 13.5155 kcal/mol and approximately 3,200× the observed
+xTB CPU-hours for ORCA. The original memory scopes and Slurm job IDs remain
+visible. Predictive accuracy is unvalidated. The published ensemble
+electronic contribution (−51.96 kcal/mol) and binding free energy
+(−4.84 kcal/mol) appear separately. [Measurements](../experiments/pf4/measurements.csv) · [Benchmark evidence](../experiments/pf4/STATUS-2026-12-01.md)
+
+A fresh Chromium dashboard session submitted a neutral water dimer three
+times with xTB 6.7.1 and PySCF 2.15.1. All 18 legs converged. Each workflow
+reported −2.5769 kcal/mol for xTB and −7.4889 kcal/mol for PySCF. The
+third completed submission supplied the final calibration samples, and
+the next preview showed provisional estimates for all six legs. The browser
+also checked the PF4 energies and spread in the benchmark view.
+
+- Browser workflow IDs `14322ad0b3ff48e2935f6b8a700a509a`,
+  `de1aacfbb8ee442590067e4e637818d2`, and `72a542700c0a4f6c8a100f955938080b`.
+- Real local API smoke tests exercised independent xTB optimization and
+  relaxed binding (−2.9722 kcal/mol), two xTB starting poses, and PySCF
+  refinement of the top pose. The result workflow IDs were
+  `82b47e15ef784b55ae3c5b1a01d61f84`, `cf6917fee1ab457887950f76a010ebf2`,
+  and `c8bf673388864e43881159a71b23f0c4`, respectively.
+- CREST 3.0.2 completed the bounded PF4 guest search in workflow
+  `1490b9d4e3af4ed4beaf1e6312b44020` and returned an accepted ensemble.
+- The host dashboard suite passed 285 tests with eight skips, including
+  the paired-estimate API test. All 38 standalone QE and DFT regression
+  tests passed. Frontend tests, the live build, and a static PF4 export
+  check passed.
+- PACE ORCA remains unverified through the dashboard. This environment
+  has no authenticated PACE session, Slurm client commands, or configured
+  Slurm ORCA runtime. Historical PACE jobs remain available in the benchmark.

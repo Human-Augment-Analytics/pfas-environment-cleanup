@@ -12,11 +12,18 @@ from pathlib import Path
 
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
-from dashboard.core.chemistry import engine_results, engines, optimization
+from dashboard.core.chemistry import (
+    calculations,
+    engine_results,
+    engines,
+    interaction,
+    optimization,
+)
 from dashboard.core.chemistry.inputs import discover, dry_input, validate_references
 from dashboard.core.chemistry.preparation import digest, pseudo_names
 from dashboard.core.chemistry.results import read_calculation_result, write_entrypoint
 from dashboard.core.config import Config
+from dashboard.core.jobs import measurements, workflow_models
 from dashboard.core.jobs.batches import Batches, validate_positive
 from dashboard.core.jobs.persistence import Store, now
 from dashboard.core.jobs.processes import execute, tail
@@ -107,6 +114,7 @@ class Manager:
         self.guard = self.store.mutation_lock
         self.running = {}
         self.previews = {}
+        self.workflow_previews: dict[str, workflow_models.Review] = {}
 
     def restore_settings(self) -> dict:
         ceiling = memory_ceiling() * 9 // 10
@@ -296,7 +304,11 @@ class Manager:
         return result
 
     def molecular_preview(
-        self, request: models.TaskRequest, *, issue_token: bool
+        self,
+        request: models.TaskRequest,
+        *,
+        issue_token: bool,
+        validate_review: bool = True,
     ) -> dict:
         chemistry = request.get("chemistry")
         if chemistry is None or request["runtime"] != execution.Runtime.NATIVE:
@@ -331,7 +343,8 @@ class Manager:
         if issue_token:
             self.issue_preview(self.request_specification(request), result)
         else:
-            self.validate_queued_preview(request, result)
+            if validate_review:
+                self.validate_queued_preview(request, result)
             result["engine_inputs"] = job.files
         return result
 
@@ -849,7 +862,8 @@ class Manager:
             if task.get("scheduler") and task["status"] in ("queued", "running"):
                 self.scheduler.cancel(task)
             elif task["status"] == "queued":
-                self.store.update(id, status="canceled", ended=now())
+                canceled = self.store.update(id, status="canceled", ended=now())
+                measurements.observe(self.store, canceled, self.config.artifacts / id)
                 self.logger.info("Task %s canceled before starting", id)
             elif task["status"] == "running" and id in self.running:
                 self.logger.info("Task %s stop requested", id)
@@ -1181,10 +1195,19 @@ class Manager:
             directory,
         )
 
+    def verify_workflow_runtime(self, task: models.TaskRecord) -> None:
+        reviewed = task.get("runtime_signature")
+        if reviewed is None:
+            return
+        runtime = engines.read_runtime(task["chemistry"]["engine"], task["target"])
+        if reviewed != measurements.runtime_signature(runtime):
+            raise ValueError("Workflow runtime changed since submission")
+
     def execute_local(
         self, task: models.TaskRecord, directory: Path, cancel: threading.Event
     ) -> None:
         if "chemistry" in task:
+            self.verify_workflow_runtime(task)
             engines.verify_inputs(
                 task["input_hash"], task["chemistry"]["file_hashes"], directory
             )
@@ -1201,6 +1224,8 @@ class Manager:
             and task.get("target") != "slurm"
         )
         env = self.chem_env if task["kind"] not in execution.CALCULATION_KINDS else None
+        if task.get("measurement_descriptor"):
+            command = measurements.timed_command(command)
         code, status, error = execute(
             command,
             directory,
@@ -1226,6 +1251,7 @@ class Manager:
             if path.is_file():
                 artifacts[name] = self.store.register(task_id + "-" + name, path)
         result = self.store.update(task_id, artifacts=artifacts)
+        measurements.observe(self.store, result, directory)
         self.logger.info(
             "Task %s finished: %s (exit=%s)",
             task_id,
@@ -1295,12 +1321,34 @@ class Manager:
             report["slurm"] = engines.capabilities("slurm")
         return report
 
+    def calculation_catalog(self, installed: models.RuntimeAvailability) -> dict:
+        qe_runtimes = {
+            **installed,
+            execution.Runtime.NATIVE: {
+                **installed["native"],
+                "available": shutil.which(self.config.pw) is not None,
+            },
+        }
+        return {
+            target: calculations.catalog(
+                engines.capabilities(target), qe_runtimes, enabled
+            )
+            for target, enabled in (
+                (execution.ExecutionMode.LOCAL, True),
+                (execution.ExecutionMode.SLURM, self.scheduler_enabled),
+            )
+        }
+
     def data(self) -> dict:
+        runtimes = self.runtimes.availability()
         return {
             "mode": "live",
+            "pf4_reference": interaction.pf4_reference(),
+            "calculation_presets": calculations.presets(),
+            "calculation_catalog": self.calculation_catalog(runtimes),
             "queue": {
                 "settings": self.settings,
-                "runtimes": self.runtimes.availability(),
+                "runtimes": runtimes,
                 "engines": self.engine_capabilities(),
             },
             "candidates": [

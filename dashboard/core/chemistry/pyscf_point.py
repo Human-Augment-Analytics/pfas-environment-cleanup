@@ -10,6 +10,7 @@ VERSION = "2.15.1"
 FUNCTIONAL = "pbe"
 BASIS = "3-21g"
 DEFAULT_MAX_CYCLES = 50
+BASIS_SIZE_PREFIX = "PFAS_PYSCF_BASIS_SIZE"
 RESULT_PREFIX = "PFAS_PYSCF_RESULT"
 
 
@@ -41,6 +42,7 @@ def main(
     calculation = dft.RKS(molecule) if spin == 0 else dft.UKS(molecule)
     calculation.xc = FUNCTIONAL
     calculation.max_cycle = max_cycles
+    print(f"{BASIS_SIZE_PREFIX} {molecule.nao_nr()}", flush=True)
     energy = calculation.kernel()
     if not math.isfinite(energy):
         raise ValueError("PySCF returned a nonfinite energy")

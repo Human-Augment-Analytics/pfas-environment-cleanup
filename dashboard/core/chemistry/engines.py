@@ -37,6 +37,9 @@ CP2K_PROJECT = "pilot"
 CP2K_MIN_CELL_ANGSTROM = 10
 CP2K_VACUUM_ANGSTROM = 4
 CP2K_MAX_CELL_ANGSTROM = 48
+CREST_QUICK_SETTINGS = {"model": "GFN2-xTB", "solvent": "GBSA water", "mdlen_ps": 1}
+CREST_QUICK_ARGUMENTS = ("--gbsa", "water", "-quick", "-mdlen", "1.0")
+CREST_QUICK_EVIDENCE_KEY = "bounded_search_smoke_evidence"
 XTB_MODEL = "2"
 MIN_ENSEMBLE_SIZE = 2
 MAX_ENSEMBLE_SIZE = 20
@@ -169,6 +172,11 @@ def module_command(runtime: Runtime, command: list[str]) -> list[str]:
     return ["bash", "-c", f"{initialize} && {load} && exec {shlex.join(command)}"]
 
 
+def bounded_crest_evidence(target: str) -> str | None:
+    evidence = runtime_entry(Engine.CREST, target).get(CREST_QUICK_EVIDENCE_KEY)
+    return evidence if isinstance(evidence, str) and evidence.strip() else None
+
+
 def capabilities(target: str) -> dict[str, dict[str, object]]:
     report: dict[str, dict[str, object]] = {}
     for engine, operations in OPERATIONS.items():
@@ -180,6 +188,10 @@ def capabilities(target: str) -> dict[str, dict[str, object]]:
                 "version": runtime.version,
                 "smoke_evidence": runtime.evidence,
             }
+            if engine == Engine.CREST:
+                evidence = bounded_crest_evidence(target)
+                if evidence and Operation.ENSEMBLE_SEARCH in runtime.operations:
+                    report[engine]["bounded_search_smoke_evidence"] = evidence
         except (OSError, ValueError) as error:
             report[engine] = {
                 "available": False,
@@ -300,6 +312,8 @@ def input_files(
         f"{pyscf_point.FUNCTIONAL}/{pyscf_point.BASIS}"
         if engine == Engine.PYSCF
         else "GFN2-xTB"
+        if not request.get("crest_quick")
+        else "GFN2-xTB GBSA water quick 1 ps"
     )
     return source, {}, protocol
 
@@ -366,7 +380,7 @@ def censo_arguments(threads: int) -> list[str]:
 
 
 def pyscf_arguments(request: ChemistryRequest, threads: int) -> list[str]:
-    return [
+    arguments = [
         "-m",
         "dashboard.app.pyscf_point",
         execution.INPUT_FILE,
@@ -377,6 +391,9 @@ def pyscf_arguments(request: ChemistryRequest, threads: int) -> list[str]:
         "--threads",
         str(threads),
     ]
+    if "max_cycles" in request:
+        arguments.extend(["--max-cycles", str(request["max_cycles"])])
+    return arguments
 
 
 def arguments(request: ChemistryRequest, threads: int) -> list[str]:
@@ -390,9 +407,14 @@ def arguments(request: ChemistryRequest, threads: int) -> list[str]:
             request, "--chrg", "--uhf"
         )
     if engine == Engine.CREST:
-        return [SOURCE_FILE, "--gfn2", "-T", str(threads)] + charge_spin_arguments(
-            request, "--chrg", "--uhf"
-        )
+        quick = CREST_QUICK_ARGUMENTS if request.get("crest_quick") else ()
+        return [
+            SOURCE_FILE,
+            "--gfn2",
+            "-T",
+            str(threads),
+            *quick,
+        ] + charge_spin_arguments(request, "--chrg", "--uhf")
     if engine == Engine.CENSO:
         return censo_arguments(threads) + charge_spin_arguments(request, "-c", "-u")
     return pyscf_arguments(request, threads)
@@ -418,6 +440,12 @@ def prepare(request: ChemistryRequest, target: str, threads: int) -> JobInput:
     frames = xyz.ensemble(request["xyz"])
     validate_request(request, frames, threads)
     runtime = read_runtime(request["engine"], target)
+    if request.get("crest_quick"):
+        evidence = bounded_crest_evidence(target)
+        if not evidence:
+            raise ValueError(
+                "Bounded CREST requires target-specific quick-search smoke evidence"
+            )
     if request["operation"] not in runtime.operations:
         raise ValueError("Operation is unavailable in the configured runtime")
     text, files, protocol = input_files(request, frames, runtime)

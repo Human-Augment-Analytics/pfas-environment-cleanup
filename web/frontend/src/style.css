@@ -642,3 +642,31 @@ main.candidate-page {
 .optimization-table {
   overflow-x: auto;
 }
+
+.workflow-panel fieldset {
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+}
+
+.workflow-panel label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.25rem 0.6rem 0.25rem 0;
+}
+
+.workflow-panel textarea {
+  width: min(32rem, 65vw);
+}
+
+.workflow-panel table {
+  width: 100%;
+}
+
+.workflow-panel pre {
+  overflow: auto;
+}
+
+.workflow-table {
+  overflow-x: auto;
+}

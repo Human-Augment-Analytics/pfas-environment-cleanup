@@ -8,15 +8,20 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from dashboard.core import candidates as candidate_data
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
-from dashboard.core.chemistry import optimization
+from dashboard.core.chemistry import calculations, interaction, optimization
 from dashboard.core.chemistry.engine_models import Engine, Operation
 from dashboard.core.config import Config
-from dashboard.core.jobs import continuation
+from dashboard.core.jobs import (
+    continuation,
+    workflow_models,
+    workflow_results,
+    workflows,
+)
 from dashboard.core.jobs.processes import tail
 from dashboard.core.jobs.tasks import Manager
 
@@ -317,8 +322,128 @@ def task_continuation(
     return checked(lambda: continuation.configure(manager_for(request), id, body.limit))
 
 
+class WorkflowMethod(BaseModel):
+    preset: str
+    target: str = execution.ExecutionMode.LOCAL
+    cpus: StrictInt = 1
+    memory_gib: float = 4
+    timeout: float | None = None
+    settings: dict[str, StrictInt] = Field(default_factory=dict)
+
+
+class WorkflowSpin(BaseModel):
+    charge: StrictInt
+    multiplicity: StrictInt
+
+
+class WorkflowAction(BaseModel):
+    candidate: str
+    methods: list[WorkflowMethod]
+    xyz: str | None = None
+    host: list[StrictInt] = Field(default_factory=list)
+    guest: list[StrictInt] = Field(default_factory=list)
+    spins: dict[str, WorkflowSpin] = Field(default_factory=dict)
+    objective: calculations.Objective = workflow_models.ENERGY_DEFINITION
+    placements: list[str] = Field(default_factory=list)
+    preparation: WorkflowMethod | None = None
+
+
+class WorkflowAdvance(BaseModel):
+    refinement: WorkflowMethod | None = None
+    poses: list[str] = Field(default_factory=list)
+
+
+class WorkflowSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: str
+
+
+class WorkflowRetry(BaseModel):
+    methods: list[WorkflowMethod] | None = None
+    preparation: WorkflowMethod | None = None
+
+
+def workflow_preview(action: WorkflowAction, request: Request) -> dict:
+    objective = action.objective
+    if objective == calculations.Objective.BINDING_FREE_ENERGY:
+        raise HTTPException(
+            400, "Binding free energy is available as a published reference"
+        )
+    phase = (
+        workflow_models.Phase.ENERGY
+        if objective == workflow_models.ENERGY_DEFINITION
+        else workflow_models.Phase.PREPARATION
+    )
+    specification = workflow_models.Specification(
+        **action.model_dump(exclude={"methods", "spins", "preparation", "objective"}),
+        objective=objective,
+        phase=phase,
+        preparation=workflow_models.Method(**action.preparation.model_dump())
+        if action.preparation
+        else None,
+        methods=[
+            workflow_models.Method(**method.model_dump()) for method in action.methods
+        ],
+        spins={
+            leg: interaction.Spin(**spin.model_dump())
+            for leg, spin in action.spins.items()
+        },
+    )
+    return checked(lambda: workflows.review(manager_for(request), specification))
+
+
+def workflow_submit(action: WorkflowSubmission, request: Request) -> dict:
+    return checked(lambda: workflows.submit(manager_for(request), action.preview_id))
+
+
+def workflow_status(id: str, request: Request) -> dict:
+    manager = manager_for(request)
+    if manager.store.workflow(id) is None:
+        raise HTTPException(404, "Unknown workflow")
+    return checked(lambda: workflow_results.status(manager, id))
+
+
+def workflow_list(candidate: str, request: Request) -> list[str]:
+    return manager_for(request).store.workflows(candidate)
+
+
+def workflow_retry(id: str, action: WorkflowRetry, request: Request) -> dict:
+    methods = (
+        None
+        if action.methods is None
+        else [
+            workflow_models.Method(**method.model_dump()) for method in action.methods
+        ]
+    )
+    preparation = (
+        workflow_models.Method(**action.preparation.model_dump())
+        if action.preparation
+        else None
+    )
+    return checked(
+        lambda: workflows.retry(manager_for(request), id, methods, preparation)
+    )
+
+
+def workflow_advance(id: str, action: WorkflowAdvance, request: Request) -> dict:
+    method = (
+        workflow_models.Method(**action.refinement.model_dump())
+        if action.refinement
+        else None
+    )
+    return checked(
+        lambda: workflows.advance(manager_for(request), id, method, action.poses)
+    )
+
+
 ROUTES = (
     ("GET", "/api/data", data),
+    ("GET", "/api/workflows", workflow_list),
+    ("POST", "/api/workflows/preview", workflow_preview),
+    ("POST", "/api/workflows", workflow_submit),
+    ("GET", "/api/workflows/{id}", workflow_status),
+    ("POST", "/api/workflows/{id}/retry", workflow_retry),
+    ("POST", "/api/workflows/{id}/advance", workflow_advance),
     ("POST", "/api/preview", preview),
     ("POST", "/api/tasks", queue),
     ("POST", "/api/batches/preview", batch_preview),

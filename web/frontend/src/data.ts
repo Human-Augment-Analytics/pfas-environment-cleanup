@@ -1,3 +1,4 @@
+import type { Benchmark, Catalog, Preset } from "./workflowData";
 export type Candidate = {
   task_summary?: {
     prepared?: Task;
@@ -125,6 +126,9 @@ export type Task = {
   };
 };
 export type Data = {
+  pf4_reference?: Benchmark;
+  calculation_presets?: Record<string, Preset>;
+  calculation_catalog?: Catalog;
   input_versions?: InputVersion[];
   mode: "live" | "snapshot";
   queue?: {
@@ -187,8 +191,14 @@ export async function post<T>(path: string, body?: unknown): Promise<T> {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || response.statusText);
+    const error: { detail?: string | { loc: string[]; msg: string }[] } =
+      await response.json();
+    const message = Array.isArray(error.detail)
+      ? error.detail
+          .map((entry) => `${entry.loc?.slice(1).join(".")}: ${entry.msg}`)
+          .join("; ")
+      : error.detail;
+    throw new Error(message || response.statusText);
   }
   return response.json();
 }

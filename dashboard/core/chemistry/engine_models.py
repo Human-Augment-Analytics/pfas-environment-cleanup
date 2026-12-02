@@ -26,6 +26,8 @@ class ChemistryRequest(TypedDict):
     xyz: str
     charge: int
     multiplicity: int
+    max_cycles: NotRequired[int]
+    crest_quick: NotRequired[bool]
 
 
 class ChemistryProtocol(TypedDict):

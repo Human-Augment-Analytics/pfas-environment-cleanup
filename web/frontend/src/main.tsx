@@ -9,6 +9,7 @@ import { Filter } from "./filters";
 import { CandidateBrowser } from "./CandidateBrowser";
 import { CandidateDetail } from "./CandidateDetail";
 import { QueueView } from "./QueueView";
+import { BenchmarkComparison } from "./WorkflowComparison";
 import { TaskHistory } from "./TaskHistory";
 import "./style.css";
 function App(): ReactElement {
@@ -87,6 +88,7 @@ function App(): ReactElement {
           <a href="#">Candidates</a>
           <a href="#advanced-search">Advanced search</a>
           <a href="#tfa">TFA reference</a>
+          {data?.pf4_reference && <a href="#pf4">PF4 benchmark</a>}
           <a href="#tasks">All tasks</a>
           {data?.mode === "live" && <a href="#queue">Job queue</a>}
           <button disabled={busy} onClick={refresh}>
@@ -179,8 +181,12 @@ function App(): ReactElement {
                 runtimes={data.queue?.runtimes}
                 engines={data.queue?.engines}
                 versions={data.input_versions}
+                presets={data.calculation_presets}
+                catalog={data.calculation_catalog}
                 action={action}
               />
+            ) : hash === "pf4" && data.pf4_reference ? (
+              <BenchmarkComparison benchmark={data.pf4_reference} />
             ) : hash === "queue" && data.mode === "live" ? (
               <QueueView />
             ) : hash === "tasks" ? (
@@ -203,6 +209,7 @@ function App(): ReactElement {
               hidden={
                 Boolean(candidate) ||
                 hash === "tasks" ||
+                hash === "pf4" ||
                 (hash === "queue" && data.mode === "live") ||
                 hash === "advanced-search"
               }

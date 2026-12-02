@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from dashboard.core import candidates as candidate_data
+from dashboard.core.chemistry import interaction
 from dashboard.core.chemistry.geometry import prepared_geometries
 from dashboard.core.config import Config
 from dashboard.core.jobs.persistence import now
@@ -75,6 +76,7 @@ def export(config: Config, output: Path | str) -> dict:
     ]
     data = {
         "mode": "snapshot",
+        "pf4_reference": interaction.pf4_reference(),
         "timestamp": now(),
         "candidates": candidate_data.load(),
         "reference": candidate_data.TFA,
