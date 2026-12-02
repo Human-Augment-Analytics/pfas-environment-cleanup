@@ -1,0 +1,43 @@
+5f81d3b7c0a0afee8ce2baaf08f90c8ae0b07ff923d8d963039d265b1eb7be51  geometry.xyz
+686dd72e7601ee41d4a173e4c7c3946f1e750f03095090f44d3821c180a81a61  basis.dat
+a4307115bacdaa253e0faa24b3f9f7ba7c1dc60585cbd83691c65ff51d0db9fd  potential.dat
+/tmp/pfas-cp2k-pilot/bin/cp2k.ssmp -i input.in
+ Re-scaling the density matrix to get the right number of electrons
+                  # Electrons              Trace(P)               Scaling factor
+                          448               448.000                        1.000
+
+
+ SCF WAVEFUNCTION OPTIMIZATION
+
+  Step     Update method      Time    Convergence         Total energy    Change
+  ------------------------------------------------------------------------------
+     1 P_Mix/Diag. 0.40E+00   28.3     0.94734740      -833.3535546230 -8.33E+02
+     2 P_Mix/Diag. 0.40E+00   33.9     0.57527514      -836.5091329769 -3.16E+00
+     3 P_Mix/Diag. 0.40E+00   33.6     0.35866313      -838.3913418564 -1.88E+00
+     4 P_Mix/Diag. 0.40E+00   39.8     0.21473356      -839.5122812091 -1.12E+00
+     5 P_Mix/Diag. 0.40E+00   37.7     0.12984828      -840.1826533355 -6.70E-01
+     6 P_Mix/Diag. 0.40E+00   37.7     0.07812545      -840.5844086525 -4.02E-01
+Command exited with non-zero status 124
+	Command being timed: "timeout -k 10s 240s /tmp/pfas-cp2k-pilot/bin/cp2k.ssmp -i input.in"
+	User time (seconds): 178.42
+	System time (seconds): 55.26
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:55.23
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 4270180
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 9869025
+	Voluntary context switches: 5
+	Involuntary context switches: 1274
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 192
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 124

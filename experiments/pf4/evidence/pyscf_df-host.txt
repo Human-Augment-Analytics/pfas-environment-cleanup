@@ -1,0 +1,26 @@
+5f81d3b7c0a0afee8ce2baaf08f90c8ae0b07ff923d8d963039d265b1eb7be51  geometry.xyz
+/tmp/pfas-pyscf-pilot/bin/python /home/john/src/OMSCS/202609/8803_PFAS/pfas-environment-cleanup/experiments/pf4/pyscf_df.py geometry.xyz 0
+Command exited with non-zero status 124
+	Command being timed: "timeout -k 10s 240s /tmp/pfas-pyscf-pilot/bin/python /home/john/src/OMSCS/202609/8803_PFAS/pfas-environment-cleanup/experiments/pf4/pyscf_df.py geometry.xyz 0"
+	User time (seconds): 833.87
+	System time (seconds): 38.68
+	Percent of CPU this job got: 372%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:54.45
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 2516224
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 2
+	Minor (reclaiming a frame) page faults: 180786
+	Voluntary context switches: 936
+	Involuntary context switches: 1637
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 21896
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 124

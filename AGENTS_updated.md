@@ -76,3 +76,8 @@ Updated 2026-12-01 during the molecular pilot:
 - Keep literature reference values and engine-produced results attributable to
   their source, protocol and input geometry. Record the scope of resource
   measurements, especially when comparing workstation and scheduler runs.
+
+- For method comparisons, preserve the individual fragment legs and document
+  frozen interaction energies separately from relaxed electronic energies and
+  experimental binding free energies. Continue independent local work while
+  submitted cluster jobs run.

@@ -1,0 +1,20 @@
+method,leg,status,energy_eh,wall_s,cpu_s,peak_rss_kib,measurement_scope,scf_cycles,job_id
+GFN2-xTB 6.7.1,complex,accepted,-318.209879295349,0.84,0.79,61692,GNU time process,11,
+GFN2-xTB 6.7.1,host,accepted,-268.045687844816,0.57,0.55,53796,GNU time process,10,
+GFN2-xTB 6.7.1,guest,accepted,-50.082262351781,0.03,0.02,19840,GNU time process,11,
+PySCF 2.15.1 PBE/3-21G,guest,accepted,-995.3524514831571,28.26,27.40,698864,GNU time process,,
+ORCA 6.0.1 r2SCAN-3c,guest,accepted,-1001.843023392549,39,30.055,169852,Slurm batch,17,7472039
+ORCA 6.0.1 r2SCAN-3c,host,accepted,-4274.763254028149,407,1571.049,5077244,Slurm batch,13,7472253
+ORCA 6.0.1 r2SCAN-3c,complex,accepted,-5276.709744834732,711,2753.006,6295592,Slurm batch,17,7472254
+PySCF 2.15.1 PBE/3-21G,host,timeout,,234.49,234.93,2877788,GNU time process,,
+PySCF 2.15.1 DF-PBE/3-21G,guest,accepted,-995.353248831079668,17.28,59.66,532028,GNU time process,,
+CP2K 2024.1 PBE/DZVP-MOLOPT-SR-GTH,guest,timeout,,235.90,233.90,4015600,GNU time process,,
+CP2K 2024.1 PBE/DZVP-MOLOPT-SR-GTH,host,timeout,,235.23,233.68,4270180,GNU time process,,
+CREST 3.0.2 GFN2-xTB/GBSA water,guest search,timeout,,469.66,469.68,21232,GNU time process,,
+PySCF 2.15.1 PBE/3-21G,complex,timeout,,235.22,234.78,3286120,GNU time process,,
+PySCF 2.15.1 DF-PBE/3-21G,host,timeout,,234.45,872.55,2516224,GNU time process,,
+CREST 3.0.2 GFN2-xTB/GBSA water quick,guest search,accepted,,30.77,97.12,24880,GNU time process,,
+ORCA 6.0.1 water smoke,water,accepted,-76.412451351970,7,1.455,115972,Slurm batch,11,7471828
+CP2K 2024.1 water smoke,water,accepted,-17.211878588732638,14,8.902,537268,Slurm batch,11,7471829
+CP2K 2024.1 PBE/DZVP-MOLOPT-SR-GTH,complex,timeout,,235.83,235.17,4324180,GNU time process,,
+PySCF 2.15.1 DF-PBE/3-21G,complex,timeout,,234.97,877.29,2512416,GNU time process,,

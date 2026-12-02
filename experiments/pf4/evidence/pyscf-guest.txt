@@ -1,0 +1,27 @@
+309838edb9ef3b54d9285761cffffe9732d3351be73cebfd8129e879a275a34a  geometry.xyz
+/tmp/pfas-pyscf-pilot/bin/python -m dashboard.app.pyscf_point geometry.xyz --charge -1 --multiplicity 1 --threads 1
+converged SCF energy = -995.352451483157
+PFAS_PYSCF_RESULT 1 -995.3524514831571
+	Command being timed: "timeout -k 10s 240s /tmp/pfas-pyscf-pilot/bin/python -m dashboard.app.pyscf_point geometry.xyz --charge -1 --multiplicity 1 --threads 1"
+	User time (seconds): 23.51
+	System time (seconds): 3.89
+	Percent of CPU this job got: 96%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:28.26
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 698864
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 732
+	Minor (reclaiming a frame) page faults: 140244
+	Voluntary context switches: 1236
+	Involuntary context switches: 61
+	Swaps: 0
+	File system inputs: 152040
+	File system outputs: 1008
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

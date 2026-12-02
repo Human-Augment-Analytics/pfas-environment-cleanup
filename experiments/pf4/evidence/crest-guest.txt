@@ -1,0 +1,58 @@
+ Geometry successfully optimized.
+*MTD   1 completed successfully ...        0 min,  7.269 sec
+*MTD   2 completed successfully ...        0 min,  6.897 sec
+*MTD   3 completed successfully ...        0 min,  7.161 sec
+*MTD   4 completed successfully ...        0 min,  8.307 sec
+*MTD   5 completed successfully ...        0 min,  9.858 sec
+*MTD   6 completed successfully ...        0 min,  9.559 sec
+*MTD   7 completed successfully ...        0 min, 10.295 sec
+*MTD   8 completed successfully ...        0 min,  8.934 sec
+*MTD   9 completed successfully ...        0 min,  9.693 sec
+*MTD  10 completed successfully ...        0 min, 11.523 sec
+*MTD  11 completed successfully ...        0 min,  9.970 sec
+*MTD  12 completed successfully ...        0 min,  9.140 sec
+*MTD  13 completed successfully ...        0 min, 10.179 sec
+*MTD  14 completed successfully ...        0 min,  9.880 sec
+> 686 of 686 structures successfully optimized (100.0% success)
+CREGEN> E lowest :   -50.16820
+ 435 structures remain within    12.00 kcal/mol window
+> 435 of 435 structures successfully optimized (100.0% success)
+CREGEN> E lowest :   -50.16842
+ 65 structures remain within     6.00 kcal/mol window
+*MTD   1 completed successfully ...        0 min,  9.390 sec
+*MTD   2 completed successfully ...        0 min,  9.597 sec
+*MTD   3 completed successfully ...        0 min, 14.867 sec
+*MTD   4 completed successfully ...        0 min, 13.142 sec
+*MTD   5 completed successfully ...        0 min, 12.676 sec
+*MTD   6 completed successfully ...        0 min, 12.248 sec
+*MTD   7 completed successfully ...        0 min, 14.035 sec
+*MTD   8 completed successfully ...        0 min, 14.529 sec
+*MTD   9 completed successfully ...        0 min, 13.415 sec
+*MTD  10 completed successfully ...        0 min, 14.087 sec
+*MTD  11 completed successfully ...        0 min, 13.880 sec
+*MTD  12 completed successfully ...        0 min, 13.905 sec
+*MTD  13 completed successfully ...        0 min, 13.739 sec
+Command exited with non-zero status 124
+	Command being timed: "timeout -k 10s 480s crest geometry.xyz --gfn2 --gbsa water --chrg -1 --uhf 0 -T 1"
+	User time (seconds): 465.47
+	System time (seconds): 4.21
+	Percent of CPU this job got: 100%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 7:49.66
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 21232
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 121
+	Minor (reclaiming a frame) page faults: 6490
+	Voluntary context switches: 179
+	Involuntary context switches: 868
+	Swaps: 0
+	File system inputs: 20936
+	File system outputs: 14104
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 124
