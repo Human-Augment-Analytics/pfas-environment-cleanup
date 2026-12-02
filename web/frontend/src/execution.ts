@@ -14,3 +14,5 @@ export const DEFAULT_QOS = "coc-ice";
 export const BYTES_PER_GIB = 1024 ** 3;
 export const DEFAULT_HEADROOM_PERCENT = 50;
 export const MAX_HEADROOM_PERCENT = 1000;
+
+export const MOLECULAR_TASK = "chemistry";

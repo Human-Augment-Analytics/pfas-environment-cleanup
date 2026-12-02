@@ -80,13 +80,28 @@ export function TaskHistory({
               {String(t.evidence.relaxation_completed)}
             </p>
           )}
+          {t.chemistry && (
+            <p>
+              {t.chemistry.engine} {t.chemistry.version} ·{" "}
+              {t.chemistry.operation} · {t.chemistry.protocol}
+            </p>
+          )}
+          {t.scientific_result && (
+            <p>
+              Scientific result{" "}
+              {t.scientific_result.accepted ? "accepted" : "unconfirmed"}
+              {t.scientific_result.energy !== null &&
+                ` · ${t.scientific_result.energy} ${t.scientific_result.energy_units}`}
+              {t.scientific_result.reason && ` · ${t.scientific_result.reason}`}
+            </p>
+          )}
           {live && t.kind === "qe" && <OptimizationDetails task={t} />}
           {live && ["queued", "running"].includes(t.status) && (
             <button onClick={() => action(`tasks/${t.id}/stop`)}>Stop</button>
           )}
           {live &&
             ["failed", "canceled", "interrupted"].includes(t.status) &&
-            !["qe", "estimate_ram"].includes(t.kind) && (
+            !["qe", "estimate_ram", "chemistry"].includes(t.kind) && (
               <button
                 onClick={() =>
                   action("tasks", {
@@ -104,7 +119,7 @@ export function TaskHistory({
               </button>
             )}
           {live &&
-            ["qe", "estimate_ram"].includes(t.kind) &&
+            ["qe", "estimate_ram", "chemistry"].includes(t.kind) &&
             !["queued", "running"].includes(t.status) && (
               <p>
                 To retry, preview the current input and submit a new run below.

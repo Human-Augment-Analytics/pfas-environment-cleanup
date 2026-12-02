@@ -67,3 +67,12 @@ Updated 2026-11-14 during compute chaining work:
   run sequentially in one Slurm allocation. Preserve individual inputs, outcomes
   and RAM results. Show shared allocations with their individual checks nested
   underneath, rather than presenting every check as a separate node request.
+
+Updated 2026-12-01 during the molecular pilot:
+
+- Gate new engine runtimes on completed smoke evidence for each execution target.
+  Reuse the dashboard preview and queue for bounded molecular calculations and
+  preserve process or scheduler outcomes independently of scientific acceptance.
+- Keep literature reference values and engine-produced results attributable to
+  their source, protocol and input geometry. Record the scope of resource
+  measurements, especially when comparing workstation and scheduler runs.

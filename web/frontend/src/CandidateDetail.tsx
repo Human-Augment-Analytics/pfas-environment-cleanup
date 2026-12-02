@@ -1,18 +1,28 @@
 import { useState } from "react";
-import { Candidate, Task, Action, RuntimeInfo, InputVersion } from "./data";
+import {
+  Candidate,
+  Task,
+  Action,
+  RuntimeInfo,
+  InputVersion,
+  EngineInventory,
+} from "./data";
 import { PubChemLink } from "./PubChemLink";
 import { TaskHistory } from "./TaskHistory";
 import { GeometryViewer } from "./GeometryViewer";
 import { RunControls } from "./RunControls";
+import { MolecularControls } from "./MolecularControls";
 export function CandidateDetail({
   candidate,
   tasks,
   live,
   action,
   runtimes,
+  engines,
   versions,
 }: {
   runtimes?: RuntimeInfo;
+  engines?: EngineInventory;
   versions?: InputVersion[];
   candidate: Candidate;
   tasks: Task[];
@@ -196,6 +206,14 @@ export function CandidateDetail({
                   />
                 ),
               )}
+            {live && engines && (
+              <MolecularControls
+                key={candidate.id}
+                candidate={candidate.id}
+                inventory={engines}
+                action={action}
+              />
+            )}
           </section>
         </div>
         <section className="representative-summary detail-section">

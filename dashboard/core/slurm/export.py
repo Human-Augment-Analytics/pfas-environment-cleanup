@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard, Unpack
 
 from dashboard.core import execution, models
+from dashboard.core.chemistry import engines
 from dashboard.core.chemistry.results import write_entrypoint
 
 if TYPE_CHECKING:
@@ -477,6 +478,11 @@ def write_input_checksums(task: models.TaskRecord, directory: Path) -> None:
         f"{digest}  {execution.PSEUDOS_DIRECTORY}/{name}"
         for name, digest in task["pseudopotentials"].items()
     )
+    chemistry = task.get("chemistry")
+    if chemistry:
+        checksums.extend(
+            f"{digest}  {name}" for name, digest in chemistry["file_hashes"].items()
+        )
     (directory / execution.SNAPSHOT_CHECKSUMS_FILE).write_text(
         "\n".join(checksums) + "\n"
     )
@@ -488,7 +494,9 @@ def direct_attempt(
     directory = config.artifacts / task["id"]
     write_input_checksums(task, directory)
     command = task["command"]
-    if task["runtime"] == execution.Runtime.APPTAINER:
+    if "chemistry" in task:
+        command = engines.slurm_command(command)
+    elif task["runtime"] == execution.Runtime.APPTAINER:
         command = runtimes.allocation_command(command, directory)
     write_entrypoint(task, directory, command)
     return (

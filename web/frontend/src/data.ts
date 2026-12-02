@@ -49,7 +49,35 @@ export type ComputeChainState = {
   last_attempt: string | null;
   error: string;
 };
+export type EngineCapability = {
+  available: boolean;
+  operations: string[];
+  version?: string;
+  message?: string;
+};
+export type EngineInventory = Record<string, Record<string, EngineCapability>>;
+export type MolecularInput = {
+  engine: string;
+  operation: string;
+  xyz: string;
+  charge: number;
+  multiplicity: number;
+};
+
 export type Task = {
+  chemistry?: {
+    engine: string;
+    operation: string;
+    version: string;
+    protocol: string;
+  };
+  scientific_result?: {
+    accepted: boolean;
+    converged: boolean | null;
+    energy: number | null;
+    energy_units: string;
+    reason: string;
+  };
   continuation_policy?: { remaining: number; pipeline_hash: string };
   continuation_parent?: string;
   continuation_error?: string;
@@ -99,13 +127,18 @@ export type Task = {
 export type Data = {
   input_versions?: InputVersion[];
   mode: "live" | "snapshot";
-  queue?: { settings: QueueSettings; runtimes: RuntimeInfo };
+  queue?: {
+    settings: QueueSettings;
+    runtimes: RuntimeInfo;
+    engines?: EngineInventory;
+  };
   timestamp?: string;
   candidates: Candidate[];
   reference: Candidate;
   tasks: Task[];
 };
 export type Action = {
+  chemistry?: MolecularInput;
   scheduler?: SchedulerSettings;
   input_id?: string;
   preview_id?: string;

@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from typing import Literal, NotRequired, TypedDict
 
+from dashboard.core.chemistry.engine_models import (
+    ChemistryProtocol,
+    ChemistryRequest,
+    ScientificResult,
+)
+
 
 class SchedulerSettings(TypedDict, total=False):
     partition: str
@@ -90,6 +96,7 @@ class Evidence(TypedDict):
 
 
 class TaskResult(TypedDict, total=False):
+    scientific_result: ScientificResult
     status: str
     exit_code: int | None
     error: str
@@ -102,6 +109,8 @@ class TaskResult(TypedDict, total=False):
 
 
 class TaskRecord(TypedDict):
+    chemistry: NotRequired[ChemistryProtocol]
+    scientific_result: NotRequired[ScientificResult]
     id: str
     continuation_policy: NotRequired[ContinuationPolicy]
     continuation_parent: NotRequired[str]
@@ -209,6 +218,7 @@ class SlurmExportRequest(TypedDict, total=False):
 
 
 class TaskRequest(TypedDict):
+    chemistry: NotRequired[ChemistryRequest | None]
     kind: str
     candidate: str
     system: str

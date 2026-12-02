@@ -1,0 +1,237 @@
+import { useState } from "react";
+import { Action, EngineInventory, SchedulerSettings, post } from "./data";
+import { SlurmSettings } from "./SlurmSettings";
+import * as execution from "./execution";
+
+type MolecularPreview = {
+  preview_id: string;
+  input_hash: string;
+  input: string;
+  command: string[];
+  chemistry: { protocol: string; version: string; protocol_hash: string };
+  scheduler_settings?: { partition: string; walltime_hours: number };
+};
+
+export function MolecularControls({
+  candidate,
+  inventory,
+  action,
+}: {
+  candidate: string;
+  inventory: EngineInventory;
+  action: (path: string, body?: Action) => Promise<void>;
+}) {
+  const [target, setTarget] = useState("local");
+  const [engineChoice, setEngine] = useState("");
+  const [operationChoice, setOperation] = useState("");
+  const [xyz, setXyz] = useState("");
+  const [charge, setCharge] = useState("0");
+  const [multiplicity, setMultiplicity] = useState("1");
+  const [cpus, setCpus] = useState("1");
+  const [memory, setMemory] = useState("4");
+  const [scheduler, setScheduler] = useState<SchedulerSettings>({
+    walltime_hours: 1,
+    memory_mode: "manual",
+  });
+  const [timeout, setTimeout] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{
+    signature: string;
+    preview: MolecularPreview;
+  }>();
+  const available = Object.entries(inventory[target] ?? {}).filter(
+    ([, entry]) => entry.available,
+  );
+  const engine = available.some(([name]) => name === engineChoice)
+    ? engineChoice
+    : (available[0]?.[0] ?? "");
+  const operations = inventory[target]?.[engine]?.operations ?? [];
+  const operation = operations.includes(operationChoice)
+    ? operationChoice
+    : operations[0];
+
+  const body: Action = {
+    kind: execution.MOLECULAR_TASK,
+    candidate,
+    target,
+    processes: Number(cpus),
+    memory_gib: Number(memory),
+    chemistry: {
+      engine,
+      operation,
+      xyz,
+      charge: Number(charge),
+      multiplicity: Number(multiplicity),
+    },
+    ...(timeout && { timeout: Number(timeout) }),
+    ...(target === execution.SLURM_MODE && { scheduler }),
+  };
+  const signature = JSON.stringify(body);
+  const preview = review?.signature === signature ? review.preview : undefined;
+
+  async function previewInput() {
+    setBusy(true);
+    setReview(undefined);
+    setError("");
+    try {
+      const result = await post<MolecularPreview>("preview", body);
+      setReview({ signature, preview: result });
+    } catch (problem) {
+      setError(String(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    if (!preview) return;
+    setReview(undefined);
+    await action("tasks", {
+      ...body,
+      preview_id: preview.preview_id,
+      expected_hash: preview.input_hash,
+    });
+  }
+
+  return (
+    <article>
+      <h3>Molecular calculation</h3>
+      <div className="controls">
+        <label>
+          Target
+          <select
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+          >
+            {Object.keys(inventory).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Engine
+          <select
+            value={engine}
+            onChange={(event) => setEngine(event.target.value)}
+            disabled={!available.length}
+          >
+            {!available.length && <option value="">No verified engines</option>}
+            {available.map(([name, entry]) => (
+              <option key={name} value={name}>
+                {name} {entry.version}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Operation
+          <select
+            value={operation ?? ""}
+            onChange={(event) => setOperation(event.target.value)}
+            disabled={!operation}
+          >
+            {operations.map((name) => (
+              <option key={name} value={name}>
+                {name.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {!!engine && (
+        <>
+          <label>
+            XYZ coordinates (Å)
+            <textarea
+              rows={6}
+              value={xyz}
+              onChange={(event) => setXyz(event.target.value)}
+            />
+          </label>
+          <div className="controls">
+            <label>
+              Charge{" "}
+              <input
+                type="number"
+                value={charge}
+                onChange={(event) => setCharge(event.target.value)}
+              />
+            </label>
+            <label>
+              Multiplicity{" "}
+              <input
+                type="number"
+                min="1"
+                value={multiplicity}
+                onChange={(event) => setMultiplicity(event.target.value)}
+              />
+            </label>
+            <label>
+              CPUs{" "}
+              <input
+                type="number"
+                min="1"
+                value={cpus}
+                onChange={(event) => setCpus(event.target.value)}
+              />
+            </label>
+            <label>
+              Memory (GiB){" "}
+              <input
+                type="number"
+                min="0.125"
+                step="0.125"
+                value={memory}
+                onChange={(event) => setMemory(event.target.value)}
+              />
+            </label>
+            <label>
+              Timeout (seconds)
+              <input
+                type="number"
+                min="1"
+                value={timeout}
+                onChange={(event) => setTimeout(event.target.value)}
+              />
+            </label>
+            {target === execution.SLURM_MODE && (
+              <SlurmSettings
+                value={scheduler}
+                kind={execution.MOLECULAR_TASK}
+                onChange={setScheduler}
+              />
+            )}
+            <button
+              disabled={busy || !xyz.trim() || !charge || !multiplicity}
+              onClick={previewInput}
+            >
+              Preview molecular input
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {preview && (
+        <>
+          <p>
+            {preview.chemistry.protocol} · {preview.chemistry.version}
+          </p>
+          {preview.scheduler_settings && (
+            <p>
+              {preview.scheduler_settings.partition} ·{" "}
+              {preview.scheduler_settings.walltime_hours} h
+            </p>
+          )}
+          <pre>{preview.input}</pre>
+          <code>{JSON.stringify(preview.command)}</code>
+          <button onClick={submit}>Queue reviewed calculation</button>
+        </>
+      )}
+    </article>
+  );
+}

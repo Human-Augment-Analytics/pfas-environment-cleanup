@@ -23,6 +23,7 @@ class TaskKind(StrEnum):
     PREPARE = "prepare"
     QE = "qe"
     ESTIMATE_RAM = "estimate_ram"
+    CHEMISTRY = "chemistry"
 
 
 class Runtime(StrEnum):
@@ -75,7 +76,8 @@ MAX_ESTIMATION_RANKS = 16
 MAX_PREVIEWS = 8192
 MAX_SUBMISSIONS_PER_CYCLE = 16
 GIB = 1024**3
-MIB = 1024**2
+KIB = 1024
+MIB = KIB**2
 SLURM_POLL_SECONDS = 15
 DISPATCH_POLL_SECONDS = 0.5
 SLURM_COMMAND_TIMEOUT = 30

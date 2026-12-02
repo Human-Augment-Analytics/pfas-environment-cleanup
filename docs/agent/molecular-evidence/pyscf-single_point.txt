@@ -1,0 +1,11 @@
+Dashboard attempt c3648fc9ceaf42ac8c9fd3aa6314cdab
+Protocol pbe/3-21g (2.15.1)
+Elapsed 1.182 s
+Input SHA-256 13add2b64e558349c7284c132e0cadbd69c8185a6eb618630920bd884a9789c7
+Requested resources {"cpus": 1, "hard_memory_limit": false, "memory_bytes": 4294967296, "timeout": 45.0}
+Observed usage {"current_memory_bytes": 0, "measurement": "process-tree RSS", "peak_memory_bytes": 126996480}
+Scientific result {"accepted": true, "converged": true, "coordinates": "input.in", "energy": -75.87010859539875, "energy_units": "hartree", "reason": ""}
+
+stdout.log excerpts
+[2026-12-02T02:47:02.194917+00:00] converged SCF energy = -75.8701085953987
+[2026-12-02T02:47:02.194959+00:00] PFAS_PYSCF_RESULT 1 -75.870108595398747

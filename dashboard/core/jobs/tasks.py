@@ -12,7 +12,7 @@ from pathlib import Path
 
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
-from dashboard.core.chemistry import optimization
+from dashboard.core.chemistry import engine_results, engines, optimization
 from dashboard.core.chemistry.inputs import discover, dry_input, validate_references
 from dashboard.core.chemistry.preparation import digest, pseudo_names
 from dashboard.core.chemistry.results import read_calculation_result, write_entrypoint
@@ -58,6 +58,8 @@ QUEUE_FIELDS = (
     "executed_input_hash",
     "ram_estimate",
     "artifacts",
+    "chemistry",
+    "scientific_result",
 )
 
 
@@ -293,6 +295,56 @@ class Manager:
             )
         return result
 
+    def molecular_preview(
+        self, request: models.TaskRequest, *, issue_token: bool
+    ) -> dict:
+        chemistry = request.get("chemistry")
+        if chemistry is None or request["runtime"] != execution.Runtime.NATIVE:
+            raise ValueError(
+                "Molecular jobs require chemistry settings and a native runtime"
+            )
+        if request["input_id"] is not None or request["system"] != "candidate":
+            raise ValueError(
+                "Molecular jobs use explicit XYZ attached to the candidate"
+            )
+
+        job = engines.prepare(chemistry, request["target"], request["processes"])
+        resources = self.resources(
+            request["runtime"],
+            request["processes"],
+            request["memory_gib"],
+            request["timeout"],
+            request["target"],
+        )
+        result = {
+            "input": job.text,
+            "input_hash": engines.checksum(job.text),
+            "command": job.command,
+            "source_hash": engines.checksum(
+                job.files.get(engines.SOURCE_FILE, job.text)
+            ),
+            "pseudopotentials": {},
+            "chemistry": job.chemistry,
+            "resources": resources,
+        }
+        self.molecular_scheduler_settings(request, result)
+        if issue_token:
+            self.issue_preview(self.request_specification(request), result)
+        else:
+            self.validate_queued_preview(request, result)
+            result["engine_inputs"] = job.files
+        return result
+
+    def molecular_scheduler_settings(
+        self, request: models.TaskRequest, result: dict
+    ) -> None:
+        if request["target"] != execution.ExecutionMode.SLURM:
+            return
+        options = scheduler_settings(request["scheduler"], request["kind"])
+        if options["memory_mode"] != "manual":
+            raise ValueError("Molecular jobs require manual memory reservations")
+        result["scheduler_settings"] = options
+
     def validate_preview(
         self,
         candidate: str,
@@ -486,6 +538,7 @@ class Manager:
         input_id: str | None = None,
         preview_id: str | None = None,
         scheduler: models.SchedulerSettings | None = None,
+        chemistry: models.ChemistryRequest | None = None,
         _continuation_policy: models.ContinuationPolicy | None = None,
         _continuation_parent: str | None = None,
     ) -> dict:
@@ -507,8 +560,12 @@ class Manager:
             input_id=input_id,
             preview_id=preview_id,
             scheduler=scheduler,
+            chemistry=chemistry,
         )
         return self.queue_request(request, _continuation_policy, _continuation_parent)
+
+    def preview_molecular_action(self, request: models.TaskRequest) -> dict:
+        return self.molecular_preview(self.normalize_request(request), issue_token=True)
 
     def default_timeout(self, kind: str, timeout: float | None) -> float | None:
         if timeout is not None:
@@ -532,7 +589,12 @@ class Manager:
         ):
             raise ValueError("Timeout must be positive")
         request = request.copy()
-        if request["kind"] not in execution.CALCULATION_KINDS:
+        if request["kind"] == execution.TaskKind.CHEMISTRY:
+            if request["runtime"] != execution.Runtime.NATIVE:
+                raise ValueError("Molecular adapters require a native runtime")
+        elif request.get("chemistry") is not None:
+            raise ValueError("Chemistry settings require a molecular task")
+        elif request["kind"] not in execution.CALCULATION_KINDS:
             request["processes"] = 1
             request["system"] = "tfa" if request["candidate"] == "tfa" else "candidate"
         request["timeout"] = self.default_timeout(request["kind"], timeout)
@@ -551,7 +613,8 @@ class Manager:
         if (
             request["input_id"] is not None
             or request["preview_id"] is not None
-            or request["kind"] == "estimate_ram"
+            or request["kind"]
+            in (execution.TaskKind.ESTIMATE_RAM, execution.TaskKind.CHEMISTRY)
         ):
             return None
         return self.store.active(
@@ -608,6 +671,8 @@ class Manager:
             return task
 
     def queued_preview(self, request: models.TaskRequest) -> dict | None:
+        if request["kind"] == execution.TaskKind.CHEMISTRY:
+            return self.molecular_preview(request, issue_token=False)
         if request["kind"] not in execution.CALCULATION_KINDS:
             return None
         preview = self.preview(
@@ -658,7 +723,8 @@ class Manager:
         if (
             request["preview_id"] is not None
             or request["input_id"] is not None
-            or request["kind"] == "estimate_ram"
+            or request["kind"]
+            in (execution.TaskKind.ESTIMATE_RAM, execution.TaskKind.CHEMISTRY)
             or request["target"] == "slurm"
         ):
             self.require_preview_token(request, preview)
@@ -711,13 +777,24 @@ class Manager:
     def capture_preview(
         self, task: dict, preview: dict, directory: Path, preview_id: str | None
     ) -> None:
-        (directory / "input.in").write_text(preview.pop("input"))
-        (directory / "Outputs").mkdir()
-        self.copy_pseudopotentials(preview["pseudopotentials"], directory)
+        (directory / execution.INPUT_FILE).write_text(preview.pop("input"))
+        if task["kind"] == execution.TaskKind.CHEMISTRY:
+            self.capture_engine_files(task, preview.pop("engine_inputs"), directory)
+        else:
+            (directory / "Outputs").mkdir()
+            self.copy_pseudopotentials(preview["pseudopotentials"], directory)
         preview.pop("geometry", None)
         task.update(preview)
         if preview_id:
             self.previews.pop(preview_id, None)
+
+    def capture_engine_files(
+        self, task: dict, inputs: dict[str, str], directory: Path
+    ) -> None:
+        for name, content in inputs.items():
+            path = directory / name
+            path.write_text(content)
+            task["artifacts"][name] = self.store.register(task["id"] + "-" + name, path)
 
     def accept_task(
         self, task: dict, preview: dict | None, preview_id: str | None
@@ -755,7 +832,11 @@ class Manager:
                 raise ValueError(
                     "Slurm unavailable; use PFAS_EXECUTION=slurm with scheduler commands installed"
                 )
-            if kind not in ("qe", "estimate_ram"):
+            if kind not in (
+                execution.TaskKind.QE,
+                execution.TaskKind.ESTIMATE_RAM,
+                execution.TaskKind.CHEMISTRY,
+            ):
                 raise ValueError(
                     "Diagrams and preparation use the dashboard allocation"
                 )
@@ -1103,6 +1184,10 @@ class Manager:
     def execute_local(
         self, task: models.TaskRecord, directory: Path, cancel: threading.Event
     ) -> None:
+        if "chemistry" in task:
+            engines.verify_inputs(
+                task["input_hash"], task["chemistry"]["file_hashes"], directory
+            )
         command = self.runtime_command(task, directory)
         self.register_entrypoint(task, directory, command)
 
@@ -1133,7 +1218,10 @@ class Manager:
 
     def finish_attempt(self, task_id: str, directory: Path) -> None:
         artifacts = {}
-        for name in execution.LOCAL_ARTIFACT_FILES:
+        names = execution.LOCAL_ARTIFACT_FILES
+        if "chemistry" in self.store.get(task_id):
+            names += engines.INPUT_SIDECARS + engine_results.OUTPUT_FILES
+        for name in names:
             path = directory / name
             if path.is_file():
                 artifacts[name] = self.store.register(task_id + "-" + name, path)
@@ -1201,12 +1289,19 @@ class Manager:
         task["stderr_tail"] = tail(directory / execution.STDERR_LOG_FILE)
         return task
 
+    def engine_capabilities(self) -> dict:
+        report = {"local": engines.capabilities("local")}
+        if self.scheduler_enabled:
+            report["slurm"] = engines.capabilities("slurm")
+        return report
+
     def data(self) -> dict:
         return {
             "mode": "live",
             "queue": {
                 "settings": self.settings,
                 "runtimes": self.runtimes.availability(),
+                "engines": self.engine_capabilities(),
             },
             "candidates": [
                 candidate

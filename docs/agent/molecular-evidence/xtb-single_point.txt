@@ -1,0 +1,14 @@
+Dashboard attempt 6b10ac4f06ee4d549f4a9f1c897c6373
+Protocol GFN2-xTB (6.7.1)
+Elapsed 0.138 s
+Input SHA-256 13add2b64e558349c7284c132e0cadbd69c8185a6eb618630920bd884a9789c7
+Requested resources {"cpus": 1, "hard_memory_limit": false, "memory_bytes": 4294967296, "timeout": 45.0}
+Observed usage {"current_memory_bytes": 0, "measurement": "process-tree RSS", "peak_memory_bytes": 6422528}
+Scientific result {"accepted": true, "converged": true, "coordinates": "geometry.xyz", "energy": -5.065772968305, "energy_units": "hartree", "reason": ""}
+
+stdout.log excerpts
+[2026-12-02T02:47:02.646905+00:00]    *** convergence criteria satisfied after 8 iterations ***
+[2026-12-02T02:47:02.647230+00:00]           | TOTAL ENERGY               -5.065772968305 Eh   |
+
+stderr.log excerpts
+[2026-12-02T02:47:02.647563+00:00] normal termination of xtb

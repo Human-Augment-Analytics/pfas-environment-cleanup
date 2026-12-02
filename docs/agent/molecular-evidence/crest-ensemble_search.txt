@@ -1,0 +1,21 @@
+Dashboard attempt dac83dfb9e6f49aa8ed378bb4677f14d
+Protocol GFN2-xTB (3.0.2)
+Elapsed 11.369 s
+Input SHA-256 13add2b64e558349c7284c132e0cadbd69c8185a6eb618630920bd884a9789c7
+Requested resources {"cpus": 1, "hard_memory_limit": false, "memory_bytes": 4294967296, "timeout": 45.0}
+Observed usage {"current_memory_bytes": 0, "measurement": "process-tree RSS", "peak_memory_bytes": 21835776}
+Scientific result {"accepted": true, "converged": null, "coordinates": "crest_conformers.xyz", "energy": -5.07054445, "energy_units": "hartree", "reason": ""}
+
+stdout.log excerpts
+[2026-12-02T02:47:08.694176+00:00]  1 structures remain within    12.00 kcal/mol window
+[2026-12-02T02:47:09.230706+00:00]  1 structures remain within    18.00 kcal/mol window
+[2026-12-02T02:47:09.230749+00:00]  1 structures remain within     6.00 kcal/mol window
+[2026-12-02T02:47:13.808159+00:00]  1 structures remain within    12.00 kcal/mol window
+[2026-12-02T02:47:14.236600+00:00]  1 structures remain within    18.00 kcal/mol window
+[2026-12-02T02:47:14.236663+00:00]  1 structures remain within     6.00 kcal/mol window
+[2026-12-02T02:47:14.236688+00:00]  1 structures remain within     6.00 kcal/mol window
+[2026-12-02T02:47:14.555620+00:00]  1 structures remain within     6.00 kcal/mol window
+[2026-12-02T02:47:14.555632+00:00]  1 structures remain within     9.00 kcal/mol window
+[2026-12-02T02:47:14.555695+00:00]  1 structures remain within     6.00 kcal/mol window
+[2026-12-02T02:47:14.555782+00:00]  CREST runtime (total)               0 d,  0 h,  0 min, 11.164 sec
+[2026-12-02T02:47:14.555810+00:00]  CREST terminated normally.

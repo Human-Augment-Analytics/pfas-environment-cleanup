@@ -1,0 +1,14 @@
+Dashboard attempt d63dfea06aa64752bdf6775a716eb97a
+Protocol PBE/DZVP-MOLOPT-SR-GTH/GTH-PBE (2024.1)
+Elapsed 10.431 s
+Process outcome succeeded (no process error)
+Input SHA-256 691f03689d15b6fc454fc2e444d66b626eded8c2479a461809a4b0c59c7f512d
+Protocol SHA-256 d3860428f8090e79e9f94e91397703de308402ac4736f241560000dbf7d99e1b
+Snapshot files {"basis.dat": "686dd72e7601ee41d4a173e4c7c3946f1e750f03095090f44d3821c180a81a61", "geometry.xyz": "13add2b64e558349c7284c132e0cadbd69c8185a6eb618630920bd884a9789c7", "potential.dat": "a4307115bacdaa253e0faa24b3f9f7ba7c1dc60585cbd83691c65ff51d0db9fd"}
+Requested resources {"cpus": 1, "hard_memory_limit": false, "memory_bytes": 4294967296, "timeout": 95.0}
+Observed usage {"current_memory_bytes": 0, "measurement": "process-tree RSS", "peak_memory_bytes": 545173504}
+
+stdout.log excerpts
+[2026-12-02T02:49:17.684056+00:00]   *** SCF run converged in    11 steps ***
+[2026-12-02T02:49:17.784724+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.211878588732652
+[2026-12-02T02:49:17.835885+00:00]   **** **** ******  **  PROGRAM ENDED AT                 2026-12-01 20:49:17.809

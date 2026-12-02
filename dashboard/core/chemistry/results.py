@@ -7,7 +7,7 @@ import shlex
 from pathlib import Path
 
 from dashboard.core import execution, models
-from dashboard.core.chemistry import optimization
+from dashboard.core.chemistry import engine_results, optimization
 from dashboard.core.chemistry.inputs import ram_reports
 from dashboard.core.jobs.persistence import now
 from dashboard.core.jobs.processes import evidence, tail
@@ -149,4 +149,6 @@ def read_calculation_result(
         validate_estimate(task, directory, result)
     elif task["kind"] == execution.TaskKind.QE:
         validate_qe(task, directory, result)
+    if "chemistry" in task:
+        result["scientific_result"] = engine_results.read(task, directory, status)
     return result

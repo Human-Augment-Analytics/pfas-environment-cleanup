@@ -2,6 +2,7 @@ import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
@@ -13,13 +14,23 @@ from dashboard.core import candidates as candidate_data
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
 from dashboard.core.chemistry import optimization
+from dashboard.core.chemistry.engine_models import Engine, Operation
 from dashboard.core.config import Config
 from dashboard.core.jobs import continuation
 from dashboard.core.jobs.processes import tail
 from dashboard.core.jobs.tasks import Manager
 
 
+class MolecularAction(BaseModel):
+    engine: Engine
+    operation: Operation
+    xyz: str
+    charge: StrictInt
+    multiplicity: StrictInt
+
+
 class Action(BaseModel):
+    chemistry: MolecularAction | None = None
     kind: str
     candidate: str
     system: str = "candidate"
@@ -124,6 +135,13 @@ def data(request: Request) -> dict:
 
 def preview(action: Action, request: Request) -> dict:
     manager = manager_for(request)
+    if action.kind == execution.TaskKind.CHEMISTRY:
+        request_data = cast(
+            models.TaskRequest,
+            action.model_dump()
+            | {"batch_id": None, "position": None, "checked_preflight": False},
+        )
+        return checked(lambda: manager.preview_molecular_action(request_data))
     return checked(
         lambda: manager.preview(
             action.candidate,

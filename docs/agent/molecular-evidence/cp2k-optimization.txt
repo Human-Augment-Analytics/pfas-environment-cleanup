@@ -1,0 +1,31 @@
+Dashboard attempt d858c32c861f4011ada1ca5ce260c09d
+Protocol PBE/DZVP-MOLOPT-SR-GTH/GTH-PBE (2024.1)
+Elapsed 95.203 s
+Process outcome failed (Timed out)
+Input SHA-256 b3e2224e6ab5ef82af08f60e2602fa82601e7936efc500b42df1d12a37d134ec
+Protocol SHA-256 968b25f3069735361fc5dec1b470e778e801bf8a66de81726babf1853e6ce4ff
+Snapshot files {"basis.dat": "686dd72e7601ee41d4a173e4c7c3946f1e750f03095090f44d3821c180a81a61", "geometry.xyz": "13add2b64e558349c7284c132e0cadbd69c8185a6eb618630920bd884a9789c7", "potential.dat": "a4307115bacdaa253e0faa24b3f9f7ba7c1dc60585cbd83691c65ff51d0db9fd"}
+Requested resources {"cpus": 1, "hard_memory_limit": false, "memory_bytes": 4294967296, "timeout": 95.0}
+Observed usage {"current_memory_bytes": 0, "measurement": "process-tree RSS", "peak_memory_bytes": 556937216}
+
+stdout.log excerpts
+[2026-12-02T02:49:29.013377+00:00]   *** SCF run converged in    11 steps ***
+[2026-12-02T02:49:29.864577+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.211878588732695
+[2026-12-02T02:49:38.026918+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:49:38.921635+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219488335433972
+[2026-12-02T02:49:47.068510+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:49:47.866804+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219677308824451
+[2026-12-02T02:49:55.981627+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:49:56.773222+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219695092178956
+[2026-12-02T02:50:04.804687+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:50:05.649355+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.218111077134033
+[2026-12-02T02:50:14.371325+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:50:15.168467+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219765930426650
+[2026-12-02T02:50:23.865465+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:50:24.654553+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219836464056215
+[2026-12-02T02:50:32.769651+00:00]   *** SCF run converged in    10 steps ***
+[2026-12-02T02:50:33.562334+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219667145234787
+[2026-12-02T02:50:41.921866+00:00]   *** SCF run converged in     9 steps ***
+[2026-12-02T02:50:42.771246+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219924497072093
+[2026-12-02T02:50:51.108307+00:00]   *** SCF run converged in     9 steps ***
+[2026-12-02T02:50:52.071837+00:00]  ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:              -17.219949241643530

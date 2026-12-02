@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
+from dashboard.core.chemistry import engine_results, engines
 from dashboard.core.chemistry.results import read_calculation_result
 from dashboard.core.jobs.persistence import now
 from dashboard.core.slurm.export import write_direct_job
@@ -265,6 +266,21 @@ def finished_error(code: int, directory: Path) -> str:
     return ""
 
 
+def molecular_usage(directory: Path) -> models.MemoryUsage | None:
+    path = directory / engines.USAGE_FILE
+    try:
+        peak_kib = int(path.read_text().splitlines()[-1])
+    except (OSError, ValueError, IndexError):
+        return None
+    if peak_kib <= 0:
+        return None
+    return models.MemoryUsage(
+        current_memory_bytes=0,
+        peak_memory_bytes=peak_kib * execution.KIB,
+        measurement="slurm-launcher-maxrss",
+    )
+
+
 def finished_result(task: models.TaskRecord, directory: Path) -> models.TaskResult:
     code_text, ended = (
         (directory / execution.SLURM_FINISHED_FILE).read_text().splitlines()
@@ -276,6 +292,8 @@ def finished_result(task: models.TaskRecord, directory: Path) -> models.TaskResu
     result = read_calculation_result(
         task, directory, code, status, finished_error(code, directory)
     )
+    if "chemistry" in task and (usage := molecular_usage(directory)):
+        result["usage"] = usage
     result["ended"] = ended
     result["started"] = (
         (directory / execution.SLURM_STARTED_TEXT_FILE).read_text().strip()
@@ -487,7 +505,14 @@ class Scheduler:
         directory = manager.config.artifacts / task["id"]
         result = read_result(task, directory, record["state"])
         artifacts = dict(task["artifacts"])
-        for name in RESULT_ARTIFACTS:
+        names = RESULT_ARTIFACTS
+        if "chemistry" in task:
+            names += (
+                *engines.INPUT_SIDECARS,
+                *engine_results.OUTPUT_FILES,
+                engines.USAGE_FILE,
+            )
+        for name in names:
             if (directory / name).is_file():
                 artifacts[name] = manager.store.register(
                     task["id"] + "-" + name, directory / name

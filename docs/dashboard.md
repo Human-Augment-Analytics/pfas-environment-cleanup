@@ -84,6 +84,8 @@ tails. Native tasks run serially; verified Apptainer tasks can run within resour
 budgets. Preparation and QE are independent actions, including bulk batches;
 there is no automatic dependency execution or adsorption aggregation.
 
+For the bounded ORCA, CP2K, xTB, CREST, CENSO and PySCF workflows, see the [molecular engine pilot](agent/20261201_molecular_benchmark.md).
+
 ## Chemistry configuration
 
 The `preparation` dependency group supplies RDKit, pymatgen, ASE, Open Babel,

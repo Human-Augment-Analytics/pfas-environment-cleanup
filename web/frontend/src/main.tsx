@@ -177,6 +177,7 @@ function App(): ReactElement {
                 )}
                 live={data.mode === "live"}
                 runtimes={data.queue?.runtimes}
+                engines={data.queue?.engines}
                 versions={data.input_versions}
                 action={action}
               />
