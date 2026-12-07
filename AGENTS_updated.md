@@ -93,3 +93,12 @@ Updated 2026-12-01 during the workflow release:
 - Reuse accepted legs and final geometries in dependent calculations. Capture
   a fresh review for new inputs and preserve the identities of screened poses
   when sending a subset to a second method.
+
+Updated 2026-12-01 during the dashboard redesign:
+
+- Keep aggregate dashboard reads available for compatibility. Load new views
+  from route-specific projections and defer geometry, logs, and reviewed inputs.
+- Use the same ordered Cartesian placement for QE and molecular starting
+  poses. Keep the molecular path independent of QE conversion and execution.
+- Preserve filtered-out candidate selections and require explicit confirmation
+  of the eligible candidate set before publishing a reviewed workflow group.

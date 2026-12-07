@@ -1,3 +1,4 @@
+import { DiagramPreview } from "./DiagramPreview";
 import { useEffect, useMemo, useRef } from "react";
 import { AgGridReact } from "ag-grid-react";
 import {
@@ -7,7 +8,6 @@ import {
   ColumnApiModule,
   CellStyleModule,
   GridStateModule,
-  ModuleRegistry,
   themeQuartz,
   type ColDef,
   type ColGroupDef,
@@ -46,14 +46,14 @@ function saveGridView(state: GridState) {
   });
 }
 
-ModuleRegistry.registerModules([
+const GRID_MODULES = [
   ClientSideRowModelModule,
   RowSelectionModule,
   RowApiModule,
   ColumnApiModule,
   CellStyleModule,
   GridStateModule,
-]);
+];
 const theme = themeQuartz.withParams({
   fontFamily: "system-ui, sans-serif",
   fontSize: 13,
@@ -215,13 +215,12 @@ export function CandidateGrid({
               const diagram = diagrams.get(p.data.id),
                 attempt = latestDiagram.get(p.data.id);
               return (
-                <a href={`#candidate/${p.data.id}`} className="grid-diagram">
+                <div className="grid-diagram">
                   {diagram ? (
-                    <img
-                      loading="lazy"
-                      className="thumbnail"
-                      src={diagram.artifacts["diagram.png"]}
-                      alt={`Representative molecule for cluster ${p.data.id}`}
+                    <DiagramPreview
+                      key={diagram.id}
+                      url={diagram.artifacts["diagram.png"]}
+                      label={`Representative molecule for cluster ${p.data.id}`}
                     />
                   ) : (
                     <span title={attempt?.error}>
@@ -230,7 +229,7 @@ export function CandidateGrid({
                         : "Diagram not generated"}
                     </span>
                   )}
-                </a>
+                </div>
               );
             },
           },
@@ -281,48 +280,36 @@ export function CandidateGrid({
                 );
               return (
                 <div className="row-actions">
-                  <button
-                    disabled={busy || preparing}
-                    className={statusClass}
-                    aria-label={`${preparing ? "Preparing inputs" : preparation ? "Prepare inputs again" : "Prepare inputs"} for cluster ${c.id}${preparation ? " (already prepared)" : " (not prepared)"}`}
-                    title={`${preparationLabel(c)}${c.task_summary?.latestPreparation ? ` · latest attempt: ${c.task_summary.latestPreparation.status}` : ""}`}
-                    onClick={() =>
-                      action("tasks", {
-                        kind: "prepare",
-                        candidate: c.id,
-                        runtime: data.queue?.runtimes.apptainer.available
-                          ? "apptainer"
-                          : "native",
-                      })
-                    }
-                  >
-                    {preparing
-                      ? "Preparing…"
-                      : preparation
-                        ? "Prepare again"
-                        : "Prepare inputs"}
-                  </button>
-                  {[
-                    { system: "candidate", label: "Run QE · candidate" },
-                    { system: "complex", label: "Run QE · complex" },
-                  ].map(({ system, label }) => (
+                  <a href={`#/simulations/new?candidate=${c.id}`}>
+                    Configure simulation
+                  </a>
+                  <span className={`preparation-status ${statusClass}`}>
+                    {preparationLabel(c)}
+                  </span>
+                  <details>
+                    <summary>More</summary>
                     <button
-                      key={system}
-                      disabled={
-                        busy ||
-                        !preparation?.artifacts[`${system}.in`] ||
-                        active.has(`${c.id}/qe/${system}`)
+                      disabled={busy || preparing}
+                      onClick={() =>
+                        action("tasks", {
+                          kind: "prepare",
+                          candidate: c.id,
+                          runtime: data.queue?.runtimes.apptainer.available
+                            ? "apptainer"
+                            : "native",
+                        })
                       }
-                      title={
-                        !preparation?.artifacts[`${system}.in`]
-                          ? "Prepare inputs first"
-                          : "Review the command and input before submitting"
-                      }
-                      onClick={() => onRun(c.id, system)}
                     >
-                      {label}
+                      {preparing
+                        ? "Preparing…"
+                        : preparation
+                          ? "Prepare again"
+                          : "Prepare QE inputs"}
                     </button>
-                  ))}
+                    <button onClick={() => onRun(c.id, "candidate")}>
+                      Configure periodic QE
+                    </button>
+                  </details>
                 </div>
               );
             },
@@ -350,6 +337,7 @@ export function CandidateGrid({
       aria-label="Cluster and representative table"
     >
       <AgGridReact<Candidate>
+        modules={GRID_MODULES}
         ref={grid}
         theme={theme}
         initialState={initialState}

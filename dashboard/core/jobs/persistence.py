@@ -101,7 +101,12 @@ class Store:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT NOT NULL)"
         )
-        for table in ("workflows", "workflow_submissions", "measurements"):
+        for table in (
+            "workflows",
+            "workflow_submissions",
+            "workflow_groups",
+            "measurements",
+        ):
             self.db.execute(
                 f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, data TEXT NOT NULL)"
             )
@@ -149,16 +154,40 @@ class Store:
         tasks: list[dict],
         artifacts: dict[str, Path],
     ) -> None:
-        # Queue readers see the workflow, its receipt and every task after one commit.
+        self.publish_workflows(submission_id, [workflow], tasks, artifacts, group=False)
+
+    def workflow_group(self, id: str) -> list[str] | None:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT data FROM workflow_groups WHERE id=?", (id,)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def publish_workflows(
+        self,
+        token: str,
+        workflows: list[dict],
+        tasks: list[dict],
+        artifacts: dict[str, Path],
+        *,
+        group: bool,
+    ) -> None:
+        # Readers see the receipt, all workflows and every task after one commit.
         with self.lock, self.db:
-            self.db.execute(
+            self.db.executemany(
                 "INSERT INTO workflows VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                (workflow["id"], json.dumps(workflow)),
+                [(item["id"], json.dumps(item)) for item in workflows],
             )
-            self.db.execute(
-                "INSERT INTO workflow_submissions VALUES (?, ?)",
-                (submission_id, workflow["id"]),
-            )
+            if group:
+                receipt = json.dumps([item["id"] for item in workflows])
+                self.db.execute(
+                    "INSERT INTO workflow_groups VALUES (?, ?)", (token, receipt)
+                )
+            else:
+                self.db.execute(
+                    "INSERT INTO workflow_submissions VALUES (?, ?)",
+                    (token, workflows[0]["id"]),
+                )
             self.db.executemany(
                 "INSERT INTO tasks VALUES (?, ?)",
                 [(task["id"], json.dumps(task)) for task in tasks],

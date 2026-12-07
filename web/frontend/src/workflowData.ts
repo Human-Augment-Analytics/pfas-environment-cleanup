@@ -1,5 +1,5 @@
 export const workflowPath = "workflows";
-export const pollMilliseconds = 1500;
+export const pollMilliseconds = 3000;
 export const frozen = "frozen_interaction";
 export const relaxed = "relaxed_electronic_binding";
 export const poseScreen = "binding_pose_screen";
@@ -20,6 +20,13 @@ export type Objective = keyof typeof objectives;
 export const legs = ["complex", "host", "guest"] as const;
 export type LegName = (typeof legs)[number];
 export type Spin = { charge: number; multiplicity: number };
+export type StartingPose = {
+  xyz: string;
+  host: number[];
+  guest: number[];
+  spins: Record<LegName, { charge: number; multiplicity: number | null }>;
+  provenance: Record<string, unknown>;
+};
 export type Method = {
   preset: string;
   target: string;
@@ -66,6 +73,10 @@ export type Estimate = {
 };
 export type Review = {
   preview_id: string;
+  geometry_hash?: string;
+  system?: string;
+  starting_pose?: Record<string, unknown> | null;
+  spins?: Record<string, Spin>;
   estimated_compute_seconds: number | null;
   concurrency: number;
   energy_methods: Method[];
@@ -73,6 +84,9 @@ export type Review = {
     key: string;
     label: string;
     input: string;
+    input_hash?: string;
+    engine_inputs?: Record<string, string>;
+    runtime_evidence?: string;
     command: string[];
     target: string;
     resources: {
@@ -88,6 +102,10 @@ export type Review = {
 };
 export type Leg = {
   task_id: string;
+  resources?: { cpus: number; memory_bytes: number };
+  dashboard_seconds?: number | null;
+  queue_seconds?: number | null;
+  scheduler?: { job_id?: string | null; state?: string };
   attempt_ids: string[];
   previous_attempts: Omit<Leg, "attempt_ids" | "previous_attempts">[];
   status: string;
@@ -121,6 +139,9 @@ export type MethodResult = Method & {
   cpu_hours: number | null;
 };
 export type Workflow = {
+  system_source?: string | null;
+  starting_pose?: Record<string, unknown> | null;
+  spins?: Record<string, Spin>;
   id: string;
   geometry_hash: string;
   system: string;
@@ -154,6 +175,12 @@ export type HistoricalAttempt = {
   job_id: string;
 };
 export type Benchmark = {
+  experimental?: {
+    energy_kcal_mol: number;
+    source: string;
+    temperature_k: number;
+    uncertainty_kcal_mol: [number, number];
+  };
   system: string;
   predictive_validation: string;
   geometry_hash: string;
@@ -201,4 +228,11 @@ export async function get<T>(path: string): Promise<T> {
   if (!response.ok)
     throw new Error((await response.json()).detail || response.statusText);
   return response.json();
+}
+
+export function protocolName(id: string): string {
+  if (id === xtbPreset) return "GFN2-xTB";
+  if (id === pyscfPreset) return "PySCF PBE/3-21G";
+  if (id === crestPreset) return "CREST";
+  return id;
 }

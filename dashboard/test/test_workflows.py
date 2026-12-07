@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -15,11 +15,13 @@ from dashboard.core.chemistry import (
     engines,
     interaction,
     pyscf_point,
+    starting_pose,
 )
 from dashboard.core.config import Config
 from dashboard.core.jobs import (
     measurements,
     persistence,
+    workflow_groups,
     workflow_models,
     workflow_planning,
     workflow_results,
@@ -367,3 +369,79 @@ def test_provisional_estimates_require_matching_success_and_scope(
         "maximum": 4,
     }
     assert estimate["peak_rss_kib"] is None
+
+
+def prepared_specification(
+    manager: Manager,
+    specification: workflow_models.Specification,
+    receipt_id: str,
+) -> workflow_models.Specification:
+    frames, spins = workflow_planning.geometries(specification)
+    provenance = {
+        "candidate": specification.candidate,
+        "geometry_hashes": {
+            leg: interaction.geometry_identity(frame) for leg, frame in frames.items()
+        },
+    }
+    manager.store.set_metadata(
+        starting_pose.POSE_RECEIPT_PREFIX + receipt_id,
+        {
+            "host": specification.host,
+            "guest": specification.guest,
+            "spins": {leg: asdict(spin) for leg, spin in spins.items()},
+            "provenance": provenance,
+        },
+    )
+    return replace(
+        specification,
+        source=workflow_models.SystemSource.CANDIDATE_TFA,
+        provenance={**provenance, "receipt_id": receipt_id},
+    )
+
+
+def test_reviewed_group_receipt_and_atomic_staging(
+    workflow_manager: Manager,
+    specification: workflow_models.Specification,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = workflow_manager
+    candidates = [specification.candidate, "501"]
+    manager.candidates[candidates[1]] = {
+        **manager.candidates[candidates[0]],
+        "id": candidates[1],
+    }
+    specs = [
+        prepared_specification(manager, replace(specification, candidate=id), id)
+        for id in candidates
+    ]
+    token = workflow_groups.review(manager, specs)["preview_id"]
+    with monkeypatch.context() as patch:
+
+        def fail_publish(*args: object, **kwargs: object) -> None:
+            raise OSError("test transaction failure")
+
+        patch.setattr(manager.store, "publish_workflows", fail_publish)
+        with pytest.raises(OSError, match="test transaction failure"):
+            workflow_groups.submit(manager, token)
+    assert manager.store.tasks() == []
+    assert manager.store.workflow_group(token) is None
+
+    receipt = workflow_groups.submit(manager, token)
+    assert len(receipt["workflows"]) == len(candidates)
+    assert len(manager.store.tasks()) == len(candidates) * len(interaction.LEGS)
+    restarted = Manager(manager.config, manager.candidates, recover=False)
+    try:
+        assert workflow_groups.submit(restarted, token) == receipt
+        assert restarted.store.workflows(candidates[1]) == [receipt["workflows"][1]]
+    finally:
+        restarted.close()
+
+
+def test_candidate_receipt_rejects_modified_geometry(
+    workflow_manager: Manager,
+    specification: workflow_models.Specification,
+) -> None:
+    explicit = prepared_specification(workflow_manager, specification, "fixture")
+    text = WATER_DIMER.replace("O 0 0 3", "O 0 0 4")
+    with pytest.raises(ValueError, match="differs from preparation"):
+        workflow_planning.plan(workflow_manager, replace(explicit, xyz=text), None)

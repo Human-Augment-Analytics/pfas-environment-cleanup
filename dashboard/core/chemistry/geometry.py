@@ -6,6 +6,9 @@ import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from dashboard.core import models
+from dashboard.core.chemistry import xyz
+
 BOHR = 0.529177210903
 MAX_ATOMS = 100000
 CELL_DIMENSIONS = 3
@@ -129,3 +132,30 @@ def preview_geometry(text: str) -> dict:
         return geometry(text)
     except (ValueError, IndexError) as error:
         return {"error": str(error)}
+
+
+def optimized_geometry(
+    task: models.TaskRecord, artifact: Callable[[str], Path | None]
+) -> dict:
+    result = task.get("scientific_result")
+    if not result or not result.get("accepted") or not result.get("geometry_converged"):
+        return {}
+    coordinates = result.get("coordinates")
+    path = artifact(coordinates) if coordinates else None
+    if not path:
+        return {}
+    try:
+        frame = xyz.ensemble(path.read_text())[0]
+    except (OSError, ValueError) as error:
+        return {"optimized": {"error": str(error)}}
+    atoms = [xyz.atom(line) for line in frame.coordinates.splitlines()]
+    return {
+        "optimized": {
+            "units": "angstrom",
+            "atoms": [
+                {"element": element, "position": position}
+                for element, position in atoms
+            ],
+            "input_hash": hashlib.sha256(frame.coordinates.encode()).hexdigest(),
+        }
+    }

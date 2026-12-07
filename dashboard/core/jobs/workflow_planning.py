@@ -9,6 +9,7 @@ from dashboard.core.chemistry import (
     engine_results,
     engines,
     interaction,
+    starting_pose,
     xyz,
 )
 from dashboard.core.chemistry.engine_models import ChemistryRequest, Engine, Operation
@@ -31,6 +32,18 @@ CANDIDATE_SYSTEM = "candidate"
 def geometries(
     specification: Specification,
 ) -> tuple[dict[str, xyz.Geometry], dict[str, interaction.Spin]]:
+    source = specification.source
+    if (
+        source
+        in (
+            workflow_models.SystemSource.CANDIDATE_TFA,
+            workflow_models.SystemSource.CUSTOM,
+        )
+        and not specification.xyz
+    ):
+        raise ValueError("Prepare or supply explicit starting coordinates")
+    if source == workflow_models.SystemSource.PF4 and specification.xyz is not None:
+        raise ValueError("PF4 replay uses the bundled benchmark coordinates")
     if specification.xyz is None:
         text, host, guest, spins = interaction.pf4_input()
     else:
@@ -315,11 +328,44 @@ def plan_geometries(
             workflow_models.COMPLEX_LEG: spin
         }
     frames, spins = geometries(specification)
+    if specification.source == workflow_models.SystemSource.CANDIDATE_TFA:
+        verify_starting_pose(manager, specification, frames)
+    if specification.source in (
+        workflow_models.SystemSource.CANDIDATE_TFA,
+        workflow_models.SystemSource.CUSTOM,
+    ):
+        interaction.validate_fragment_spacing(frames["host"], frames["guest"])
     if specification.parent:
         return optimized_geometries(manager, specification, frames, spins), spins
     if specification.objective != calculations.Objective.POSE_SCREEN:
         return {"": frames}, spins
     return seeded_poses(specification, frames[workflow_models.COMPLEX_LEG]), spins
+
+
+def verify_starting_pose(
+    manager: "Manager", specification: Specification, frames: dict[str, xyz.Geometry]
+) -> None:
+    provenance = (specification.provenance or {}).copy()
+    identifier = provenance.pop("receipt_id", "")
+    if not isinstance(identifier, str) or not identifier:
+        raise ValueError("Starting pose receipt is required")
+    receipt = manager.store.metadata(starting_pose.POSE_RECEIPT_PREFIX + identifier, {})
+    hashes = {
+        leg: interaction.geometry_identity(frame) for leg, frame in frames.items()
+    }
+    if (
+        not receipt
+        or provenance != receipt["provenance"]
+        or specification.candidate != provenance.get("candidate")
+        or hashes != provenance.get("geometry_hashes")
+        or specification.host != receipt["host"]
+        or specification.guest != receipt["guest"]
+        or any(
+            spin.charge != receipt["spins"][leg]["charge"]
+            for leg, spin in specification.spins.items()
+        )
+    ):
+        raise ValueError("Starting pose differs from preparation; prepare it again")
 
 
 def seeded_poses(
@@ -340,6 +386,10 @@ def seeded_poses(
             raise ValueError(
                 "Every pose must share the starting geometry's ordered element list"
             )
+        if specification.source == workflow_models.SystemSource.CUSTOM:
+            host = interaction.fragment(frames[0], specification.host, "host")
+            guest = interaction.fragment(frames[0], specification.guest, "guest")
+            interaction.validate_fragment_spacing(host, guest)
         seeds[f"pose-{index}"] = {workflow_models.COMPLEX_LEG: frames[0]}
     return seeds
 

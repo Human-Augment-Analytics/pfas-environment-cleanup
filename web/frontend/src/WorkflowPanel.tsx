@@ -11,20 +11,43 @@ function atomMap(value: string): number[] {
     .map(Number);
 }
 
-function WorkflowReview({
+export function WorkflowReview({
   preview,
   submit,
 }: {
   preview: workflow.Review;
-  submit: () => void;
+  submit?: () => void;
 }) {
   return (
     <section>
       <h4>Reviewed inputs</h4>
+      {preview.system && (
+        <p>
+          {preview.system} · {preview.legs.length} jobs
+        </p>
+      )}
+      {preview.geometry_hash && (
+        <details>
+          <summary>Starting pose and spin</summary>
+          <p>
+            SHA-256 <code>{preview.geometry_hash}</code>
+          </p>
+          {Object.entries(preview.spins ?? {}).map(([leg, spin]) => (
+            <p key={leg}>
+              {leg} · charge {spin.charge} · multiplicity {spin.multiplicity}
+            </p>
+          ))}
+          {preview.starting_pose && (
+            <pre>{JSON.stringify(preview.starting_pose, null, 2)}</pre>
+          )}
+        </details>
+      )}
       {preview.energy_methods?.length > 0 && (
         <p>
           Energy protocols ·{" "}
-          {preview.energy_methods.map((method) => method.preset).join(", ")}
+          {preview.energy_methods
+            .map((method) => workflow.protocolName(method.preset))
+            .join(", ")}
         </p>
       )}
       {preview.estimated_compute_seconds != null && (
@@ -63,10 +86,24 @@ function WorkflowReview({
           <pre>{JSON.stringify(leg.resolved_settings, null, 2)}</pre>
           <pre>{leg.command.join(" ")}</pre>
           <pre>{leg.input}</pre>
-          <code>{leg.settings_hash}</code>
+          <p>
+            Settings SHA-256 <code>{leg.settings_hash}</code>
+          </p>
+          {leg.input_hash && (
+            <p>
+              Input SHA-256 <code>{leg.input_hash}</code>
+            </p>
+          )}
+          {leg.runtime_evidence && <p>{leg.runtime_evidence}</p>}
+          {Object.entries(leg.engine_inputs ?? {}).map(([name, text]) => (
+            <details key={name}>
+              <summary>{name}</summary>
+              <pre>{text}</pre>
+            </details>
+          ))}
         </details>
       ))}
-      <button onClick={submit}>Submit reviewed workflow</button>
+      {submit && <button onClick={submit}>Submit reviewed workflow</button>}
     </section>
   );
 }
@@ -186,7 +223,13 @@ export function WorkflowPanel({
   candidate,
   presets,
   catalog,
+  benchmark = false,
+  monitor = false,
+  initialWorkflow = "",
 }: {
+  benchmark?: boolean;
+  monitor?: boolean;
+  initialWorkflow?: string;
   candidate: string;
   presets: Record<string, workflow.Preset>;
   catalog: workflow.Catalog;
@@ -195,6 +238,12 @@ export function WorkflowPanel({
     workflow.frozen,
   );
   const [custom, setCustom] = useState(false);
+  const [anion, setAnion] = useState(false);
+  const [adsorbate, setAdsorbate] = useState("");
+  const [provenance, setProvenance] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const [prepared, setPrepared] = useState(false);
   const [placements, setPlacements] = useState<string[]>([]);
   const [preparation, setPreparation] = useState<workflow.Method>(
     defaultMethod(workflow.xtbPreset),
@@ -209,13 +258,16 @@ export function WorkflowPanel({
   );
   const [methods, setMethods] = useState<Record<string, workflow.Method>>({});
   const [preview, setPreview] = useState<workflow.Review | null>(null);
-  const [ids, setIds] = useState<string[]>([]);
-  const [selected, select] = useState("");
+  const [ids, setIds] = useState<string[]>(
+    initialWorkflow ? [initialWorkflow] : [],
+  );
+  const [selected, select] = useState(initialWorkflow);
   const [result, setResult] = useState<workflow.Workflow | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!monitor || initialWorkflow) return;
     let current = true;
     void workflow
       .get<string[]>(
@@ -233,12 +285,15 @@ export function WorkflowPanel({
     return () => {
       current = false;
     };
-  }, [candidate]);
+  }, [candidate, monitor, initialWorkflow]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || !monitor) return;
     let current = true;
+    let loading = false;
     async function refresh() {
+      if (document.hidden || loading) return;
+      loading = true;
       try {
         const status = await workflow.get<workflow.Workflow>(
           `${workflow.workflowPath}/${selected}`,
@@ -246,15 +301,21 @@ export function WorkflowPanel({
         if (current) setResult(status);
       } catch (failure) {
         if (current) setError(String(failure));
+      } finally {
+        loading = false;
       }
     }
     void refresh();
-    const timer = window.setInterval(refresh, workflow.pollMilliseconds);
+    const timer = window.setInterval(() => {
+      if (result?.elapsed_seconds == null) void refresh();
+    }, workflow.pollMilliseconds);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       current = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
     };
-  }, [selected]);
+  }, [selected, monitor, result?.elapsed_seconds]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -271,6 +332,7 @@ export function WorkflowPanel({
   const pose = objective === workflow.poseScreen;
   const conformer = objective === workflow.conformerSearch;
   const useCustom = custom || pose || conformer;
+  const candidateSystem = !benchmark && !useCustom;
   const optimize = pose || objective === workflow.relaxed;
   const local = catalog[workflow.localTarget];
   const canOptimize =
@@ -286,13 +348,43 @@ export function WorkflowPanel({
     )
     .map(([id]) => id);
 
+  async function prepare() {
+    const value = await post<workflow.StartingPose>(
+      "simulations/starting-pose",
+      { candidate, anion, guest: adsorbate.trim() || null },
+    );
+    setXyz(value.xyz);
+    setHost(value.host.join(", "));
+    setGuest(value.guest.join(", "));
+    setSpins(
+      Object.fromEntries(
+        workflow.legs.map((leg) => [
+          leg,
+          {
+            ...value.spins[leg],
+            multiplicity: value.spins[leg].multiplicity ?? 0,
+          },
+        ]),
+      ) as typeof spins,
+    );
+    setPrepared(true);
+    setProvenance(value.provenance);
+  }
+
   async function review() {
-    const geometry = useCustom
-      ? { xyz, host: atomMap(host), guest: atomMap(guest), spins }
-      : {};
+    const geometry =
+      useCustom || candidateSystem
+        ? { xyz, host: atomMap(host), guest: atomMap(guest), spins }
+        : {};
     setPreview(
       await post<workflow.Review>(`${workflow.workflowPath}/preview`, {
         candidate,
+        source: candidateSystem
+          ? "candidate_tfa"
+          : useCustom
+            ? "custom"
+            : "pf4",
+        provenance: candidateSystem ? provenance : null,
         objective,
         methods: conformer ? [] : Object.values(methods),
         placements: pose ? placements : [],
@@ -326,207 +418,275 @@ export function WorkflowPanel({
     ]);
     select(response.id);
     setResult(response);
+    if (!monitor) location.hash = `/jobs?workflow=${response.id}`;
   }
 
   return (
     <section className="detail-section workflow-panel">
-      <h3>Chemistry workflows</h3>
-      <a href="#pf4">PF4 benchmark comparison</a>
-      <CapabilityCatalog catalog={catalog} />
+      <h3>{monitor ? "Workflow actions" : "Molecular workflow"}</h3>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      <fieldset disabled={busy} onChange={() => setPreview(null)}>
-        <legend>Complex and methods</legend>
-        <label>
-          Objective{" "}
-          <select
-            value={objective}
-            onChange={(event) => {
-              const next = event.target.value as workflow.Objective;
-              setObjective(next);
-              setMethods({});
-              setPreparation(
-                defaultMethod(
-                  next === workflow.conformerSearch
-                    ? workflow.crestPreset
-                    : workflow.xtbPreset,
-                ),
-              );
-            }}
-          >
-            <option value={workflow.frozen}>
-              {workflow.objectives[workflow.frozen]}
-            </option>
-            <option value={workflow.relaxed} disabled={!canOptimize}>
-              {workflow.objectives[workflow.relaxed]}
-            </option>
-            <option value={workflow.poseScreen} disabled={!canOptimize}>
-              {workflow.objectives[workflow.poseScreen]}
-            </option>
-            <option value={workflow.conformerSearch} disabled={!canSearch}>
-              {workflow.objectives[workflow.conformerSearch]}
-            </option>
-          </select>
-        </label>
-        <label>
-          Complex{" "}
-          <select
-            disabled={pose || conformer}
-            value={useCustom ? "custom" : "pf4"}
-            onChange={(event) => setCustom(event.target.value === "custom")}
-          >
-            <option value="pf4">Bundled PF4–β-cyclodextrin</option>
-            <option value="custom">Custom XYZ</option>
-          </select>
-        </label>
-        {useCustom && (
-          <div>
-            <label>
-              Complex XYZ{" "}
-              <textarea
-                rows={8}
-                value={xyz}
-                onChange={(event) => setXyz(event.target.value)}
-              />
-            </label>
-            {!conformer && (
-              <>
-                <label>
-                  Host atom indices (one-based){" "}
-                  <input
-                    value={host}
-                    onChange={(event) => setHost(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Guest atom indices (one-based){" "}
-                  <input
-                    value={guest}
-                    onChange={(event) => setGuest(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
-            {pose && (
-              <div>
-                {placements.map((placement, index) => (
-                  <label key={index}>
-                    Pose {index + 2} XYZ
-                    <textarea
-                      rows={5}
-                      value={placement}
-                      onChange={(event) =>
-                        setPlacements(
-                          placements.map((value, position) =>
-                            position === index ? event.target.value : value,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                ))}
-                <button
-                  disabled={placements.length >= workflow.maxAdditionalPoses}
-                  onClick={() => {
-                    setPreview(null);
-                    setPlacements([...placements, ""]);
+      {!monitor && (
+        <fieldset disabled={busy} onChange={() => setPreview(null)}>
+          <legend>Complex and methods</legend>
+          <label>
+            Objective{" "}
+            <select
+              value={objective}
+              onChange={(event) => {
+                const next = event.target.value as workflow.Objective;
+                setObjective(next);
+                setMethods({});
+                setPreparation(
+                  defaultMethod(
+                    next === workflow.conformerSearch
+                      ? workflow.crestPreset
+                      : workflow.xtbPreset,
+                  ),
+                );
+              }}
+            >
+              <option value={workflow.frozen}>
+                {workflow.objectives[workflow.frozen]}
+              </option>
+              <option value={workflow.relaxed} disabled={!canOptimize}>
+                {workflow.objectives[workflow.relaxed]}
+              </option>
+              <option value={workflow.poseScreen} disabled={!canOptimize}>
+                {workflow.objectives[workflow.poseScreen]}
+              </option>
+              <option value={workflow.conformerSearch} disabled={!canSearch}>
+                {workflow.objectives[workflow.conformerSearch]}
+              </option>
+            </select>
+          </label>
+          <label>
+            Complex{" "}
+            <select
+              disabled={pose || conformer}
+              value={useCustom ? "custom" : benchmark ? "pf4" : "candidate"}
+              onChange={(event) => {
+                setCustom(event.target.value === "custom");
+                setPrepared(false);
+              }}
+            >
+              {benchmark ? (
+                <option value="pf4">Bundled PF4–β-cyclodextrin</option>
+              ) : (
+                <option value="candidate">
+                  Candidate representative + TFA
+                </option>
+              )}
+              <option value="custom">Custom XYZ</option>
+            </select>
+          </label>
+          {candidateSystem && (
+            <section>
+              <h4>System · Cluster {candidate}</h4>
+              <label>
+                Guest{" "}
+                <select
+                  value={anion ? "anion" : "neutral"}
+                  onChange={(event) => {
+                    setAnion(event.target.value === "anion");
+                    setPrepared(false);
                   }}
                 >
-                  Add starting placement
-                </button>
-                {placements.length > 0 && (
-                  <button
-                    onClick={() => {
-                      setPreview(null);
-                      setPlacements(placements.slice(0, -1));
-                    }}
-                  >
-                    Remove last placement
-                  </button>
-                )}
-              </div>
-            )}
-            {(conformer ? workflow.legs.slice(0, 1) : workflow.legs).map(
-              (leg) => (
-                <div key={leg}>
-                  {leg}
-                  {(["charge", "multiplicity"] as const).map((field) => (
-                    <label key={field}>
-                      {field}
-                      <input
-                        type="number"
-                        value={spins[leg][field]}
+                  <option value="neutral">Neutral TFA · CID 8442</option>
+                  <option value="anion">Trifluoroacetate · charge −1</option>
+                </select>
+              </label>
+              <label>
+                Alternate adsorbate SMILES{" "}
+                <input
+                  value={adsorbate}
+                  onChange={(event) => {
+                    setAdsorbate(event.target.value);
+                    setPrepared(false);
+                  }}
+                />
+              </label>
+              <button
+                onClick={() => {
+                  setPreview(null);
+                  setPrepared(false);
+                  void run(prepare);
+                }}
+              >
+                {busy ? "Working…" : "Prepare starting pose"}
+              </button>
+              {prepared && (
+                <p role="status">
+                  Starting pose prepared. Review charges and choose any missing
+                  multiplicity.
+                </p>
+              )}
+            </section>
+          )}
+          {(useCustom || (candidateSystem && prepared)) && (
+            <div>
+              <label>
+                Complex XYZ{" "}
+                <textarea
+                  rows={8}
+                  readOnly={candidateSystem}
+                  value={xyz}
+                  onChange={(event) => setXyz(event.target.value)}
+                />
+              </label>
+              {!conformer && (
+                <>
+                  <label>
+                    Host atom indices (one-based){" "}
+                    <input
+                      readOnly={candidateSystem}
+                      value={host}
+                      onChange={(event) => setHost(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Guest atom indices (one-based){" "}
+                    <input
+                      readOnly={candidateSystem}
+                      value={guest}
+                      onChange={(event) => setGuest(event.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+              {pose && (
+                <div>
+                  {placements.map((placement, index) => (
+                    <label key={index}>
+                      Pose {index + 2} XYZ
+                      <textarea
+                        rows={5}
+                        value={placement}
                         onChange={(event) =>
-                          setSpins({
-                            ...spins,
-                            [leg]: {
-                              ...spins[leg],
-                              [field]: Number(event.target.value),
-                            },
-                          })
+                          setPlacements(
+                            placements.map((value, position) =>
+                              position === index ? event.target.value : value,
+                            ),
+                          )
                         }
                       />
                     </label>
                   ))}
-                </div>
-              ),
-            )}
-          </div>
-        )}
-        {(optimize || conformer) && (
-          <div>
-            <h4>{conformer ? "CREST search" : "xTB geometry optimization"}</h4>
-            <MethodFields method={preparation} change={setPreparation} />
-          </div>
-        )}
-        {!conformer &&
-          Object.entries(presets).map(([id, preset]) => {
-            const enabled = energyPresets.includes(id);
-            return (
-              <div key={id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    disabled={!enabled}
-                    checked={Boolean(methods[id])}
-                    onChange={(event) => {
-                      const next = pose ? {} : { ...methods };
-                      if (event.target.checked) next[id] = defaultMethod(id);
-                      else delete next[id];
-                      setMethods(next);
+                  <button
+                    disabled={placements.length >= workflow.maxAdditionalPoses}
+                    onClick={() => {
+                      setPreview(null);
+                      setPlacements([...placements, ""]);
                     }}
-                  />
-                  {id} · {preset.engine}
-                  {enabled ? "" : " · frozen workflow unavailable"}
-                </label>
-                {methods[id] && (
-                  <MethodFields
-                    method={methods[id]}
-                    change={(value) => setMethods({ ...methods, [id]: value })}
-                  />
-                )}
-              </div>
-            );
-          })}
-        <button
-          disabled={
-            (!conformer && !Object.keys(methods).length) ||
-            (pose && placements.length === 0)
-          }
-          onClick={() => void run(review)}
-        >
-          Review workflow
-        </button>
-      </fieldset>
+                  >
+                    Add starting placement
+                  </button>
+                  {placements.length > 0 && (
+                    <button
+                      onClick={() => {
+                        setPreview(null);
+                        setPlacements(placements.slice(0, -1));
+                      }}
+                    >
+                      Remove last placement
+                    </button>
+                  )}
+                </div>
+              )}
+              {(conformer ? workflow.legs.slice(0, 1) : workflow.legs).map(
+                (leg) => (
+                  <div key={leg}>
+                    {leg}
+                    {(["charge", "multiplicity"] as const).map((field) => (
+                      <label key={field}>
+                        {field}
+                        <input
+                          type="number"
+                          readOnly={candidateSystem && field === "charge"}
+                          value={spins[leg][field]}
+                          onChange={(event) =>
+                            setSpins({
+                              ...spins,
+                              [leg]: {
+                                ...spins[leg],
+                                [field]: Number(event.target.value),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                ),
+              )}
+            </div>
+          )}
+          {(optimize || conformer) && (
+            <div>
+              <h4>
+                {conformer ? "CREST search" : "xTB geometry optimization"}
+              </h4>
+              <MethodFields method={preparation} change={setPreparation} />
+            </div>
+          )}
+          {!conformer &&
+            Object.entries(presets).map(([id, preset]) => {
+              const enabled = energyPresets.includes(id);
+              if (!enabled) return null;
+              return (
+                <div key={id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={!enabled}
+                      checked={Boolean(methods[id])}
+                      onChange={(event) => {
+                        const next = pose ? {} : { ...methods };
+                        if (event.target.checked) next[id] = defaultMethod(id);
+                        else delete next[id];
+                        setMethods(next);
+                      }}
+                    />
+                    {id === workflow.xtbPreset
+                      ? "GFN2-xTB"
+                      : id === workflow.pyscfPreset
+                        ? "PySCF PBE/3-21G"
+                        : preset.engine}
+                  </label>
+                  {methods[id] && (
+                    <MethodFields
+                      method={methods[id]}
+                      change={(value) =>
+                        setMethods({ ...methods, [id]: value })
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
+          <button
+            disabled={
+              (!conformer && !Object.keys(methods).length) ||
+              (pose && placements.length === 0) ||
+              (candidateSystem &&
+                (!prepared ||
+                  workflow.legs.some((leg) => spins[leg].multiplicity < 1)))
+            }
+            onClick={() => void run(review)}
+          >
+            Review workflow
+          </button>
+        </fieldset>
+      )}
       {preview && (
         <fieldset disabled={busy}>
           <WorkflowReview preview={preview} submit={() => void run(submit)} />
         </fieldset>
       )}
-      {ids.length > 0 && (
+      {monitor && ids.length > 0 && (
         <label>
           Saved workflow{" "}
           <select
@@ -543,7 +703,7 @@ export function WorkflowPanel({
           </select>
         </label>
       )}
-      {result && (
+      {monitor && result && (
         <>
           <WorkflowFollowup
             key={`followup-${result.id}`}

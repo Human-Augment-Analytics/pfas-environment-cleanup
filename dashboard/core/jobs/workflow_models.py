@@ -15,6 +15,12 @@ MAX_CONFORMER_SECONDS = 600
 COMPLEX_LEG = interaction.LEGS[0]
 
 
+class SystemSource(StrEnum):
+    CANDIDATE_TFA = "candidate_tfa"
+    CUSTOM = "custom"
+    PF4 = "pf4"
+
+
 class Phase(StrEnum):
     PREPARATION = "preparation"
     ENERGY = "energy"
@@ -45,6 +51,8 @@ class Specification:
     phase: Phase = Phase.ENERGY
     selected_poses: list[str] = field(default_factory=list)
     preparation: Method | None = None
+    source: SystemSource | None = None
+    provenance: dict | None = None
 
 
 class PlannedLeg(TypedDict):
@@ -79,6 +87,8 @@ def stored_specification(workflow: dict) -> Specification:
     data = workflow["specification"]
     return Specification(
         candidate=data["candidate"],
+        source=data.get("source"),
+        provenance=data.get("provenance"),
         methods=[Method(**method) for method in data["methods"]],
         xyz=data["xyz"],
         host=data["host"],

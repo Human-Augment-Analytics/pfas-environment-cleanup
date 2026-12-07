@@ -36,12 +36,13 @@ export function QueueView() {
         setCPUs(String(result.settings.cpus));
       }
     });
-    const timer = setInterval(() => {
-      void load();
-    }, 2000);
+    const refresh = () => {
+      if (!document.hidden) void load();
+    };
+    window.addEventListener("focus", refresh);
     return () => {
       alive = false;
-      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
     };
   }, []);
   async function mutate(path: string, body?: unknown, message = "") {
@@ -101,7 +102,10 @@ export function QueueView() {
   );
   return (
     <section>
-      <h1>Job queue</h1>
+      <div className="page-heading">
+        <h2>Queue &amp; allocations</h2>
+        <button onClick={() => void load()}>Refresh queue</button>
+      </div>
       <p role="status">
         {data.settings.paused
           ? "Local queue paused"

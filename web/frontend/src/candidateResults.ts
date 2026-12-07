@@ -13,7 +13,9 @@ export function withTaskFields(
 ): Candidate[] {
   const summaries = new Map<string, NonNullable<Candidate["task_summary"]>>();
   // Do not depend on API or snapshot task ordering. A failed retry never erases a success.
-  const newest = [...tasks].sort((a, b) => b.created.localeCompare(a.created));
+  const newest = [...tasks].sort((a, b) =>
+    (b.created ?? "").localeCompare(a.created ?? ""),
+  );
   for (const task of newest) {
     const summary = summaries.get(task.candidate) || { ram: {} };
     if (task.kind === "prepare") {

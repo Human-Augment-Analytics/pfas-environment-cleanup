@@ -5,18 +5,21 @@ function amount(value: number | null | undefined, decimals = 3): string {
   return value == null ? "Unavailable" : value.toFixed(decimals);
 }
 
-export function BenchmarkComparison({
-  benchmark,
-}: {
-  benchmark: workflow.Benchmark;
-}) {
+export type ComparisonRow = {
+  id: string;
+  label: string;
+  energy: number | null;
+  wall: number | null;
+  cpu: number | null;
+  memory?: string;
+  href?: string;
+};
+
+export function ComparisonTable({ rows }: { rows: ComparisonRow[] }) {
+  if (!rows.length) return null;
+  const withMemory = rows.some((row) => row.memory);
   return (
-    <section className="detail-section">
-      <h2>{benchmark.system} benchmark</h2>
-      <p>
-        Frozen gas-phase interaction energy. Predictive accuracy{" "}
-        {benchmark.predictive_validation}.
-      </p>
+    <div className="table-scroll">
       <table>
         <thead>
           <tr>
@@ -24,24 +27,84 @@ export function BenchmarkComparison({
             <th>kcal/mol</th>
             <th>Summed wall time (s)</th>
             <th>CPU-hours</th>
-            <th>Peak RSS (MiB)</th>
+            {withMemory && <th>Peak RSS (MiB)</th>}
           </tr>
         </thead>
         <tbody>
-          {benchmark.triplets.map((method) => (
-            <tr key={method.id}>
-              <td>{method.method}</td>
-              <td>{amount(method.energy_kcal_mol, 4)}</td>
-              <td>{method.wall_seconds}</td>
-              <td>{amount(method.cpu_hours, 6)}</td>
-              <td>
-                {amount(method.peak_rss_kib / kibPerMib, 2)} (
-                {method.memory_scope})
-              </td>
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <th scope="row">
+                {row.href ? <a href={row.href}>{row.label}</a> : row.label}
+              </th>
+              <td>{amount(row.energy, 4)}</td>
+              <td>{amount(row.wall)}</td>
+              <td>{amount(row.cpu, 6)}</td>
+              {withMemory && <td>{row.memory ?? "Unavailable"}</td>}
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function ComputeCostChart({ rows }: { rows: ComparisonRow[] }) {
+  const points = rows.filter((row) => row.cpu != null && row.cpu > 0);
+  if (points.length < 2) return null;
+  const floor = Math.floor(
+    Math.log10(Math.min(...points.map((row) => row.cpu!))),
+  );
+  const ceiling = Math.max(
+    floor + 1,
+    Math.ceil(Math.log10(Math.max(...points.map((row) => row.cpu!)))),
+  );
+  return (
+    <details>
+      <summary>CPU-hours chart · logarithmic scale</summary>
+      <p>
+        Scale {10 ** floor}–{10 ** ceiling} CPU-hours. Exact values are in the
+        comparison table.
+      </p>
+      <ul className="compute-cost-chart" aria-hidden="true">
+        {points.map((row) => (
+          <li key={row.id}>
+            <span>{row.label}</span>
+            <span className="chart-track">
+              <span
+                style={{
+                  width: `${Math.max(1, ((Math.log10(row.cpu!) - floor) * 100) / (ceiling - floor))}%`,
+                }}
+              />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function BenchmarkComparison({
+  benchmark,
+}: {
+  benchmark: workflow.Benchmark;
+}) {
+  const rows = benchmark.triplets.map((method) => ({
+    id: method.id,
+    label: method.method,
+    energy: method.energy_kcal_mol,
+    wall: method.wall_seconds,
+    cpu: method.cpu_hours,
+    memory: `${amount(method.peak_rss_kib / kibPerMib, 2)} (${method.memory_scope})`,
+  }));
+  return (
+    <section className="detail-section">
+      <h2>{benchmark.system} benchmark</h2>
+      <p>
+        Frozen gas-phase interaction energy. Predictive accuracy{" "}
+        {benchmark.predictive_validation}.
+      </p>
+      <ComparisonTable rows={rows} />
+      <ComputeCostChart rows={rows} />
       <p>
         Spread {amount(benchmark.spread_kcal_mol, 4)} kcal/mol · ORCA used about{" "}
         {Math.round(benchmark.cpu_cost_ratio).toLocaleString()}× the xTB
@@ -57,6 +120,14 @@ export function BenchmarkComparison({
         {benchmark.published.methodology}.{" "}
         <a href={benchmark.published.doi}>Article and supporting information</a>
       </p>
+      {benchmark.experimental && (
+        <p>
+          Experimental association-derived binding free energy ·{" "}
+          {amount(benchmark.experimental.energy_kcal_mol, 2)} kcal/mol ·{" "}
+          {benchmark.experimental.source} at{" "}
+          {benchmark.experimental.temperature_k} K.
+        </p>
+      )}
       <p>
         Relaxed electronic binding energy is a separate quantity based on
         independently optimized geometries.
@@ -150,6 +221,12 @@ function LegRow({
       </td>
       <td>
         {amount(observed?.wall_seconds)}
+        {leg.queue_seconds != null && (
+          <div>Dashboard queue wait {amount(leg.queue_seconds)} s</div>
+        )}
+        {leg.dashboard_seconds != null && (
+          <div>Dashboard task duration {amount(leg.dashboard_seconds)} s</div>
+        )}
         {observed?.wall_scope && <div>{observed.wall_scope}</div>}
         {observed?.scheduler_wait_seconds != null && (
           <div>Scheduler wait {amount(observed.scheduler_wait_seconds)} s</div>
@@ -157,12 +234,18 @@ function LegRow({
       </td>
       <td>
         {amount(observed?.cpu_hours, 6)}
+        {leg.resources && <div>Requested {leg.resources.cpus} CPU</div>}
         {observed?.cpu_scope && <div>{observed.cpu_scope}</div>}
       </td>
       <td>
         {observed?.peak_rss_kib == null
           ? "Unavailable"
           : `${amount(observed.peak_rss_kib / kibPerMib)} (${observed.memory_scope})`}
+        {leg.resources && (
+          <div>
+            Requested {amount(leg.resources.memory_bytes / 1024 ** 3, 2)} GiB
+          </div>
+        )}
       </td>
       <td>
         <a href={leg.artifacts["input.in"]}>Input</a>{" "}
@@ -174,7 +257,8 @@ function LegRow({
           <button onClick={() => cancel(leg.task_id)}>Stop</button>
         )}
         <details>
-          <summary>Provenance</summary>Task {leg.task_id} ·{" "}
+          <summary>Provenance</summary>Task {leg.task_id}{" "}
+          {leg.scheduler?.job_id && `· Slurm ${leg.scheduler.job_id}`} ·{" "}
           {leg.chemistry.version} · {leg.chemistry.protocol}
           <div>
             <code>{leg.chemistry.protocol_hash}</code>
@@ -237,19 +321,28 @@ function MethodResults({
   methods: workflow.MethodResult[];
   cancel: (id: string) => void;
 }) {
-  return methods.map((method) => (
-    <div key={method.preset}>
-      <h5>
-        {method.preset} · {method.target}
-      </h5>
-      <p>
-        {amount(method.energy_kcal_mol, 4)} kcal/mol ·{" "}
-        {amount(method.wall_seconds)} s summed wall time ·{" "}
-        {amount(method.cpu_hours, 6)} CPU-hours
-      </p>
-      <LegTable legs={method.legs} cancel={cancel} />
-    </div>
-  ));
+  return (
+    <>
+      <ComparisonTable
+        rows={methods.map((method) => ({
+          id: method.preset,
+          label: workflow.protocolName(method.preset),
+          energy: method.energy_kcal_mol,
+          wall: method.wall_seconds,
+          cpu: method.cpu_hours,
+        }))}
+      />
+      {methods.map((method) => (
+        <details key={method.preset}>
+          <summary>
+            {workflow.protocolName(method.preset)} · {method.target} ·
+            individual legs
+          </summary>
+          <LegTable legs={method.legs} cancel={cancel} />
+        </details>
+      ))}
+    </>
+  );
 }
 
 export function WorkflowComparison({
@@ -309,6 +402,17 @@ export function WorkflowComparison({
       <details>
         <summary>Starting geometry</summary>
         <code>{result.geometry_hash}</code>
+        {result.system_source && (
+          <p>Source {result.system_source.replace(/_/g, " ")}</p>
+        )}
+        {Object.entries(result.spins ?? {}).map(([leg, spin]) => (
+          <p key={leg}>
+            {leg} · charge {spin.charge} · multiplicity {spin.multiplicity}
+          </p>
+        ))}
+        {result.starting_pose && (
+          <pre>{JSON.stringify(result.starting_pose, null, 2)}</pre>
+        )}
       </details>
     </section>
   );

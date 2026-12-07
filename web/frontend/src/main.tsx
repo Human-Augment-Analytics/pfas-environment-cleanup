@@ -1,230 +1,105 @@
-import type { ReactElement } from "react";
-import * as execution from "./execution";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { read, post, Data, Action, Task } from "./data";
-import { withTaskFields } from "./candidateResults";
-import { AdvancedSearch } from "./AdvancedSearch";
-import { Filter } from "./filters";
-import { CandidateBrowser } from "./CandidateBrowser";
-import { CandidateDetail } from "./CandidateDetail";
-import { QueueView } from "./QueueView";
-import { BenchmarkComparison } from "./WorkflowComparison";
-import { TaskHistory } from "./TaskHistory";
+import type { Filter } from "./filters";
+import { live } from "./readModel";
 import "./style.css";
-function App(): ReactElement {
-  const [ramProcesses, setRamProcesses] = useState<number | null>(null);
-  const [data, setData] = useState<Data | null>(null),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
-    [hash, setHash] = useState(location.hash.slice(1)),
-    [busy, setBusy] = useState(false),
-    [filters, setFilters] = useState<Filter[]>([]);
-  const refresh = async () => {
-    try {
-      setData(await read());
-      setError("");
-    } catch (e) {
-      setError(String(e));
-    }
+
+const Overview = lazy(() => import("./Overview"));
+const Candidates = lazy(() => import("./CandidatesPage"));
+const Detail = lazy(() => import("./DetailPage"));
+const Simulations = lazy(() => import("./SimulationsPage"));
+const Jobs = lazy(() => import("./JobsPage"));
+const Benchmarks = lazy(() => import("./BenchmarksPage"));
+const Environment = lazy(() => import("./EnvironmentPage"));
+
+function route(hash: string): string {
+  const path = hash.replace(/^#\/?/, "");
+  if (path.startsWith("candidate/"))
+    return path.replace("candidate/", "candidates/");
+  const aliases: Record<string, string> = {
+    "advanced-search": "candidates/filters",
+    tfa: "candidates/tfa",
+    queue: "jobs?tab=queue",
+    tasks: "jobs?tab=other",
+    pf4: "benchmarks/pf4",
   };
+  return aliases[path] ?? path;
+}
+
+function App() {
+  const [locationRoute, setRoute] = useState(() => route(location.hash));
+  const [filters, setFilters] = useState<Filter[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [path, query] = locationRoute.split("?");
+  const params = new URLSearchParams(query);
   useEffect(() => {
-    void refresh();
-    const update = () => setHash(location.hash.slice(1));
+    const update = () => setRoute(route(location.hash));
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
-  const action = async (path: string, body?: Action) => {
-    setBusy(true);
-    setNotice("");
-    try {
-      const result = await post<Task | Task[] | null>(path, body);
-      if (Array.isArray(result)) {
-        setNotice(
-          `${result.length} diagram tasks queued. Open All tasks to view progress; use Refresh to update.`,
-        );
-      } else if (result?.kind) {
-        setNotice(
-          `${result.kind === "diagram" ? "Diagram" : result.kind === "prepare" ? "Preparation" : "QE"} task ${result.status}. Use Refresh to update progress.`,
-        );
-      } else {
-        setNotice("Stop requested. Use Refresh to update task status.");
-      }
-      await refresh();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const browsingData = useMemo(
-    () =>
-      data
-        ? {
-            ...data,
-            candidates: withTaskFields(
-              data.candidates,
-              data.tasks,
-              ramProcesses ??
-                (data.queue?.runtimes.execution?.mode === execution.SLURM_MODE
-                  ? execution.DEFAULT_SLURM_PROCESSES
-                  : execution.DEFAULT_LOCAL_PROCESSES),
-              data.queue?.runtimes.execution?.mode === execution.SLURM_MODE,
-            ),
-          }
-        : null,
-    [data, ramProcesses],
-  );
-  const candidate =
-    data &&
-    (hash === "tfa"
-      ? data.reference
-      : data.candidates.find((c) => `candidate/${c.id}` === hash));
+  const navigation = [
+    ["", "Overview"],
+    ["candidates", "Candidates"],
+    ["simulations/new", "Simulations"],
+    ["jobs", "Jobs"],
+    ["benchmarks/pf4", "Benchmarks"],
+  ];
   return (
     <>
       <header>
-        <a href="#">PFAS / Candidate dashboard</a>
-        <nav>
-          <a href="#">Candidates</a>
-          <a href="#advanced-search">Advanced search</a>
-          <a href="#tfa">TFA reference</a>
-          {data?.pf4_reference && <a href="#pf4">PF4 benchmark</a>}
-          <a href="#tasks">All tasks</a>
-          {data?.mode === "live" && <a href="#queue">Job queue</a>}
-          <button disabled={busy} onClick={refresh}>
-            Refresh
-          </button>
+        <a href="#/">PFAS research</a>
+        <nav aria-label="Primary">
+          {navigation
+            .filter(([href]) => live || href !== "simulations/new")
+            .map(([href, label]) => (
+              <a
+                key={href}
+                href={`#/${href}`}
+                aria-current={
+                  path === href ||
+                  (href && path.startsWith(href.split("/")[0] + "/"))
+                    ? "page"
+                    : undefined
+                }
+              >
+                {label}
+              </a>
+            ))}
         </nav>
+        <a href="#/environment">Environment</a>
       </header>
       <main
-        aria-busy={busy}
-        className={
-          candidate
-            ? "candidate-detail-page"
-            : !["tasks", "advanced-search", "queue"].includes(hash)
-              ? "candidate-page"
-              : undefined
-        }
+        className={path.startsWith("candidates") ? "candidate-page" : undefined}
       >
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="banner">
-            {notice}
-          </p>
-        )}
-        {!data ? (
-          <p>Loading candidates…</p>
-        ) : (
-          <>
-            <p className="banner">
-              {data.mode === "live"
-                ? data.queue?.runtimes.execution?.mode === execution.SLURM_MODE
-                  ? "PACE / Slurm · Preparation uses this allocation; QE uses separate jobs"
-                  : "Local live dashboard · Native jobs serial; container jobs follow queue limits"
-                : `Read-only snapshot · Exported ${data.timestamp}`}
-            </p>
-            <label>
-              RAM display ·{" "}
-              {data.queue?.runtimes.execution?.mode === execution.SLURM_MODE
-                ? "total job estimate"
-                : "maximum per process"}{" "}
-              <select
-                aria-label="RAM process count"
-                value={
-                  ramProcesses ??
-                  (data.queue?.runtimes.execution?.mode === execution.SLURM_MODE
-                    ? execution.DEFAULT_SLURM_PROCESSES
-                    : execution.DEFAULT_LOCAL_PROCESSES)
-                }
-                onChange={(e) => setRamProcesses(Number(e.target.value))}
-              >
-                {execution.ESTIMATION_PROCESS_COUNTS.map((n) => (
-                  <option key={n} value={n}>
-                    {n} MPI processes
-                  </option>
-                ))}
-              </select>
-              {data.queue?.runtimes.execution?.mode === execution.SLURM_MODE &&
-                " · ≤ marks a bound derived from maximum per-process RAM × process count"}
-            </label>
-            {data.mode === "snapshot" && (
-              <p>
-                To generate diagrams, prepare inputs, or run QE locally:{" "}
-                <code>
-                  uv run --no-default-groups --group web --group preparation
-                  python -m dashboard
-                </code>{" "}
-                from the repository. See{" "}
-                <a href="https://github.com/Human-Augment-Analytics/pfas-environment-cleanup">
-                  repository documentation
-                </a>
-                .
-              </p>
-            )}
-            {candidate ? (
-              <CandidateDetail
-                key={candidate.id}
-                candidate={candidate}
-                tasks={data.tasks.filter(
-                  (t) =>
-                    t.candidate === candidate.id ||
-                    (candidate.id === "tfa" &&
-                      t.kind === "prepare" &&
-                      t.status === "succeeded" &&
-                      Boolean(t.artifacts["tfa.in"])),
-                )}
-                live={data.mode === "live"}
-                runtimes={data.queue?.runtimes}
-                engines={data.queue?.engines}
-                versions={data.input_versions}
-                presets={data.calculation_presets}
-                catalog={data.calculation_catalog}
-                action={action}
-              />
-            ) : hash === "pf4" && data.pf4_reference ? (
-              <BenchmarkComparison benchmark={data.pf4_reference} />
-            ) : hash === "queue" && data.mode === "live" ? (
-              <QueueView />
-            ) : hash === "tasks" ? (
-              <TaskHistory
-                tasks={data.tasks}
-                live={data.mode === "live"}
-                action={action}
-              />
-            ) : hash === "advanced-search" ? (
-              <AdvancedSearch
-                candidates={browsingData!.candidates}
-                filters={filters}
-                apply={(next) => {
-                  setFilters(next);
-                  location.hash = "";
-                }}
-              />
-            ) : null}
-            <div
-              hidden={
-                Boolean(candidate) ||
-                hash === "tasks" ||
-                hash === "pf4" ||
-                (hash === "queue" && data.mode === "live") ||
-                hash === "advanced-search"
-              }
-            >
-              <CandidateBrowser
-                data={browsingData!}
-                busy={busy}
-                action={action}
-                filters={filters}
-                clearFilters={() => setFilters([])}
-                refresh={refresh}
-              />
-            </div>
-          </>
-        )}
+        <Suspense fallback={<p role="status">Loading page…</p>}>
+          {path === "candidates" || path === "candidates/filters" ? (
+            <Candidates
+              filters={filters}
+              setFilters={setFilters}
+              advanced={path.endsWith("/filters")}
+              selected={selected}
+              setSelected={setSelected}
+            />
+          ) : path.startsWith("candidates/") ? (
+            <Detail key={path} id={path.slice("candidates/".length)} />
+          ) : path === "simulations/new" && live ? (
+            <Simulations key={query} params={params} selected={selected} />
+          ) : path === "jobs" ? (
+            <Jobs
+              key={query}
+              tab={params.get("tab")}
+              workflow={params.get("workflow")}
+              task={params.get("task")}
+              group={params.get("group")}
+            />
+          ) : path.startsWith("benchmarks/") ? (
+            <Benchmarks literature={path.endsWith("/literature")} />
+          ) : path === "environment" ? (
+            <Environment />
+          ) : (
+            <Overview />
+          )}
+        </Suspense>
       </main>
     </>
   );

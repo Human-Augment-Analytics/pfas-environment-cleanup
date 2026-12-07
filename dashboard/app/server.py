@@ -1,23 +1,33 @@
 import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from starlette.middleware.gzip import GZipMiddleware
 
 from dashboard.core import candidates as candidate_data
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
-from dashboard.core.chemistry import calculations, interaction, optimization
+from dashboard.core.chemistry import (
+    calculations,
+    geometry,
+    interaction,
+    optimization,
+    starting_pose,
+)
 from dashboard.core.chemistry.engine_models import Engine, Operation
 from dashboard.core.config import Config
 from dashboard.core.jobs import (
     continuation,
+    read_models,
+    workflow_groups,
     workflow_models,
     workflow_results,
     workflows,
@@ -127,8 +137,6 @@ async def same_origin(
         if request.headers.get("sec-fetch-site") == "cross-site" or (
             origin and urlparse(origin).netloc != request.headers.get("host")
         ):
-            from fastapi.responses import JSONResponse
-
             return JSONResponse({"detail": "Same-origin actions only"}, status_code=403)
     return await call_next(request)
 
@@ -305,7 +313,12 @@ def artifact(id: str, request: Request) -> FileResponse:
     path = manager.store.artifact(id)
     if not path or not Path(path).is_file():
         raise HTTPException(404)
-    return FileResponse(path)
+    headers = (
+        {"Cache-Control": "private, max-age=31536000, immutable"}
+        if Path(path).name == "diagram.png"
+        else None
+    )
+    return FileResponse(path, headers=headers)
 
 
 def task_optimization(id: str, request: Request) -> optimization.Report:
@@ -336,9 +349,25 @@ class WorkflowSpin(BaseModel):
     multiplicity: StrictInt
 
 
+class StartingPoseAction(BaseModel):
+    candidate: str
+    anion: bool = False
+    guest: str | None = None
+
+
+def prepare_starting_pose(action: StartingPoseAction, request: Request) -> dict:
+    return checked(
+        lambda: starting_pose.prepare(
+            manager_for(request), action.candidate, action.guest, action.anion
+        )
+    )
+
+
 class WorkflowAction(BaseModel):
     candidate: str
     methods: list[WorkflowMethod]
+    source: workflow_models.SystemSource | None = None
+    provenance: dict | None = None
     xyz: str | None = None
     host: list[StrictInt] = Field(default_factory=list)
     guest: list[StrictInt] = Field(default_factory=list)
@@ -363,7 +392,7 @@ class WorkflowRetry(BaseModel):
     preparation: WorkflowMethod | None = None
 
 
-def workflow_preview(action: WorkflowAction, request: Request) -> dict:
+def workflow_specification(action: WorkflowAction) -> workflow_models.Specification:
     objective = action.objective
     if objective == calculations.Objective.BINDING_FREE_ENERGY:
         raise HTTPException(
@@ -374,7 +403,7 @@ def workflow_preview(action: WorkflowAction, request: Request) -> dict:
         if objective == workflow_models.ENERGY_DEFINITION
         else workflow_models.Phase.PREPARATION
     )
-    specification = workflow_models.Specification(
+    return workflow_models.Specification(
         **action.model_dump(exclude={"methods", "spins", "preparation", "objective"}),
         objective=objective,
         phase=phase,
@@ -389,7 +418,40 @@ def workflow_preview(action: WorkflowAction, request: Request) -> dict:
             for leg, spin in action.spins.items()
         },
     )
-    return checked(lambda: workflows.review(manager_for(request), specification))
+
+
+def workflow_group_status(id: str, request: Request) -> Response:
+    identifiers = manager_for(request).store.workflow_group(id)
+    if identifiers is None:
+        raise HTTPException(404, "Unknown workflow group")
+    return conditional(request, {"group_id": id, "workflows": identifiers})
+
+
+def workflow_preview(action: WorkflowAction, request: Request) -> dict:
+    return checked(
+        lambda: workflows.review(manager_for(request), workflow_specification(action))
+    )
+
+
+class WorkflowGroupAction(BaseModel):
+    specifications: list[WorkflowAction] = Field(
+        max_length=workflow_groups.MAX_CANDIDATES
+    )
+
+
+def workflow_group_preview(action: WorkflowGroupAction, request: Request) -> dict:
+    return checked(
+        lambda: workflow_groups.review(
+            manager_for(request),
+            [workflow_specification(item) for item in action.specifications],
+        )
+    )
+
+
+def workflow_group_submit(action: WorkflowSubmission, request: Request) -> dict:
+    return checked(
+        lambda: workflow_groups.submit(manager_for(request), action.preview_id)
+    )
 
 
 def workflow_submit(action: WorkflowSubmission, request: Request) -> dict:
@@ -436,8 +498,115 @@ def workflow_advance(id: str, action: WorkflowAdvance, request: Request) -> dict
     )
 
 
+def conditional(request: Request, payload: object) -> Response:
+    response = JSONResponse(payload)
+    etag = '"' + sha256(response.body).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if etag in request.headers.get("if-none-match", "").split(", "):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
+
+
+def overview(request: Request) -> Response:
+    return conditional(request, read_models.overview(manager_for(request)))
+
+
+def candidate_index(request: Request) -> Response:
+    return conditional(request, read_models.candidate_index(manager_for(request)))
+
+
+def candidate_ram(request: Request, processes: int = Query(ge=1)) -> Response:
+    return conditional(
+        request, read_models.ram_summaries(manager_for(request), processes)
+    )
+
+
+def candidate_identity(candidate: str, request: Request) -> Response:
+    identity = manager_for(request).candidates.get(candidate)
+    if identity is None:
+        raise HTTPException(404, "Unknown candidate")
+    return conditional(request, identity)
+
+
+def candidate_history(candidate: str, request: Request) -> Response:
+    return conditional(
+        request, read_models.candidate_history(manager_for(request), candidate)
+    )
+
+
+def candidate_results(candidate: str, request: Request) -> Response:
+    return conditional(
+        request, read_models.accepted_comparisons(manager_for(request), candidate)
+    )
+
+
+def candidate_structure(candidate: str, request: Request) -> Response:
+    return conditional(
+        request, read_models.candidate_structure(manager_for(request), candidate)
+    )
+
+
+def capabilities(request: Request) -> Response:
+    return conditional(request, read_models.capabilities(manager_for(request)))
+
+
+def input_versions(request: Request) -> Response:
+    return conditional(request, manager_for(request).versions())
+
+
+def benchmark(request: Request) -> Response:
+    return conditional(request, interaction.pf4_reference())
+
+
+def job_page(
+    request: Request, offset: int = Query(0, ge=0), active: bool = False
+) -> Response:
+    manager = manager_for(request)
+    return conditional(
+        request,
+        {
+            "workflows": read_models.workflow_summaries(
+                manager, read_models.PAGE_SIZE, offset
+            ),
+            "tasks": read_models.job_page(manager, offset, active),
+        },
+    )
+
+
+def jobs_status(request: Request) -> Response:
+    return conditional(request, read_models.jobs_status(manager_for(request)))
+
+
+def task_detail(id: str, request: Request) -> Response:
+    manager = manager_for(request)
+    task = checked(lambda: manager.task_data(manager.store.get(id)))
+    if not task.get("geometries"):
+        task["geometries"] = geometry.optimized_geometry(
+            task, lambda name: manager.registered_input(id, name)
+        )
+    return conditional(request, task)
+
+
 ROUTES = (
+    ("GET", "/api/overview", overview),
+    ("POST", "/api/simulations/starting-pose", prepare_starting_pose),
+    ("GET", "/api/candidates", candidate_index),
+    ("GET", "/api/candidates/ram", candidate_ram),
+    ("GET", "/api/candidates/{candidate}", candidate_identity),
+    ("GET", "/api/candidates/{candidate}/history", candidate_history),
+    ("GET", "/api/candidates/{candidate}/results", candidate_results),
+    ("GET", "/api/candidates/{candidate}/structure", candidate_structure),
+    ("GET", "/api/simulations/capabilities", capabilities),
+    ("GET", "/api/simulations/input-versions", input_versions),
+    ("GET", "/api/benchmarks/pf4", benchmark),
+    ("GET", "/api/jobs", job_page),
+    ("GET", "/api/jobs/status", jobs_status),
+    ("GET", "/api/tasks/{id}", task_detail),
     ("GET", "/api/data", data),
+    ("POST", "/api/workflow-groups/preview", workflow_group_preview),
+    ("POST", "/api/workflow-groups", workflow_group_submit),
+    ("GET", "/api/workflow-groups/{id}", workflow_group_status),
     ("GET", "/api/workflows", workflow_list),
     ("POST", "/api/workflows/preview", workflow_preview),
     ("POST", "/api/workflows", workflow_submit),
@@ -490,6 +659,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         },
     )
     app = FastAPI(lifespan=lifespan)
+    app.add_middleware(GZipMiddleware)
     app.state.manager = manager
     app.middleware("http")(same_origin)
     app.include_router(get_router())

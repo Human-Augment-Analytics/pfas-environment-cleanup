@@ -1,4 +1,14 @@
-import { lazy, Suspense, useMemo, useState, useEffect, useRef } from "react";
+import { useRead } from "./readModel";
+import * as execution from "./execution";
+import { DiagramPreview } from "./DiagramPreview";
+import {
+  lazy,
+  Suspense,
+  useMemo,
+  useState,
+  useEffect,
+  useLayoutEffect,
+} from "react";
 import { Action, Candidate, Data, Task } from "./data";
 import { PubChemLink } from "./PubChemLink";
 import {
@@ -9,18 +19,26 @@ import {
   matchesClusterIDs,
   sortCandidates,
 } from "./filters";
-import { ramFields, matchesPreparation } from "./candidateResults";
-import { BatchControls } from "./BatchControls";
+import {
+  ramFields,
+  matchesPreparation,
+  preparationLabel,
+  withTaskFields,
+} from "./candidateResults";
 const CandidateGrid = lazy(() =>
   import("./CandidateGrid").then((module) => ({
     default: module.CandidateGrid,
   })),
 );
-import { RunControls } from "./RunControls";
 import { readView, saveView } from "./viewStorage";
 
+const TILE_PAGE_SIZE = 60;
+let candidateScrollY = 0;
 const browserViewKey = "pfas.candidate-browser.v1";
 type BrowserView = {
+  page?: number;
+  processes?: number;
+  ramTotal?: boolean;
   view: string;
   search: string;
   sort: string;
@@ -61,15 +79,25 @@ export function CandidateBrowser({
   action,
   filters,
   clearFilters,
-  refresh,
+  selected,
+  setSelected,
 }: {
   filters: Filter[];
   clearFilters: () => void;
-  refresh: () => Promise<void>;
+  selected: Set<string>;
+  setSelected: React.Dispatch<React.SetStateAction<Set<string>>>;
   data: Data;
   busy: boolean;
   action: (path: string, body?: Action) => Promise<void>;
 }) {
+  useLayoutEffect(() => {
+    window.scrollTo(0, candidateScrollY);
+    const saveScroll = () => {
+      candidateScrollY = window.scrollY;
+    };
+    window.addEventListener("scroll", saveScroll, { passive: true });
+    return () => window.removeEventListener("scroll", saveScroll);
+  }, []);
   const [savedView] = useState(() => readView<BrowserView>(browserViewKey));
   const [view, setView] = useState(
       savedView.view === "rows" ? "rows" : "tiles",
@@ -88,50 +116,88 @@ export function CandidateBrowser({
       ? savedView.preparationFilter!
       : "all",
   );
+  const [processes, setProcesses] = useState(
+    savedView.processes ?? execution.DEFAULT_LOCAL_PROCESSES,
+  );
+  const [ramTotal, setRamTotal] = useState(savedView.ramTotal ?? false);
+  const showRAM = view === "rows" || sort in ramFields;
+  const ram = useRead<Task[]>(
+    data.mode === "live" && showRAM
+      ? `candidates/ram?processes=${processes}`
+      : null,
+  );
+  const candidatesWithRAM = useMemo(
+    () =>
+      withTaskFields(
+        data.candidates,
+        [...data.tasks, ...(ram.value ?? [])],
+        processes,
+        ramTotal,
+      ),
+    [data.candidates, data.tasks, ram.value, processes, ramTotal],
+  );
+  const index = useMemo(() => taskIndex(data.tasks), [data.tasks]);
+  const idFilter = useMemo(
+    () =>
+      parseClusterIDs(search.toLowerCase().startsWith("cid:") ? "" : search),
+    [search],
+  );
+  const candidates = useMemo(
+    () =>
+      sortCandidates(
+        candidatesWithRAM.filter(
+          (c) =>
+            !idFilter.error &&
+            matchesPreparation(c, preparationFilter) &&
+            matchesClusterIDs(c.id, idFilter.ranges) &&
+            (!search.toLowerCase().startsWith("cid:") ||
+              String(c.cid) === search.slice(4).trim()) &&
+            matchesFilters(c, filters),
+        ),
+        sort,
+        direction,
+      ),
+    [
+      candidatesWithRAM,
+      search,
+      idFilter,
+      sort,
+      direction,
+      filters,
+      preparationFilter,
+    ],
+  );
+  const selectedIDs = [...selected];
+  const outside =
+    selected.size -
+    candidates.filter((candidate) => selected.has(candidate.id)).length;
+  const [page, setPage] = useState(savedView.page ?? 0);
+  const lastPage = Math.max(
+    0,
+    Math.ceil(candidates.length / TILE_PAGE_SIZE) - 1,
+  );
+  const visiblePage = Math.min(page, lastPage);
   useEffect(() => {
     saveView(browserViewKey, {
+      page,
+      processes,
+      ramTotal,
       view,
       search,
       sort,
       direction,
       preparationFilter,
     });
-  }, [view, search, sort, direction, preparationFilter]);
-  const [run, setRun] = useState<{ candidate: string; system: string } | null>(
-    null,
-  );
-  const runPanel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (run)
-      runPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [run]);
-  const index = useMemo(() => taskIndex(data.tasks), [data.tasks]);
-  const idFilter = useMemo(() => parseClusterIDs(search), [search]);
-  const candidates = useMemo(
-    () =>
-      sortCandidates(
-        data.candidates.filter(
-          (c) =>
-            !idFilter.error &&
-            matchesPreparation(c, preparationFilter) &&
-            matchesClusterIDs(c.id, idFilter.ranges) &&
-            matchesFilters(c, filters),
-        ),
-        sort,
-        direction,
-      ),
-    [data.candidates, idFilter, sort, direction, filters, preparationFilter],
-  );
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    const visible = new Set(candidates.map((c) => c.id));
-    setSelected(
-      (previous) => new Set([...previous].filter((id) => visible.has(id))),
-    );
-  }, [candidates]);
-  const selectedIDs = candidates
-    .filter((c) => selected.has(c.id))
-    .map((c) => c.id);
+  }, [
+    page,
+    processes,
+    ramTotal,
+    view,
+    search,
+    sort,
+    direction,
+    preparationFilter,
+  ]);
   const toggle = (id: string) =>
     setSelected((previous) => {
       const next = new Set(previous);
@@ -144,11 +210,11 @@ export function CandidateBrowser({
     const diagram = index.diagrams.get(c.id);
     const attempt = index.latestDiagram.get(c.id);
     return diagram ? (
-      <img
-        loading="lazy"
-        className={tile ? "tile-diagram" : "thumbnail"}
-        src={diagram.artifacts["diagram.png"]}
-        alt={`Representative molecule for cluster ${c.id}`}
+      <DiagramPreview
+        tile={tile}
+        key={diagram.id}
+        url={diagram.artifacts["diagram.png"]}
+        label={`Representative molecule for cluster ${c.id}`}
       />
     ) : (
       <div
@@ -161,7 +227,7 @@ export function CandidateBrowser({
   };
   return (
     <>
-      <h1>All clusters</h1>
+      <h1>Candidate library</h1>
       <p className="browser-summary">
         Cluster descriptors and representative molecules.
       </p>
@@ -181,12 +247,15 @@ export function CandidateBrowser({
           </button>
         </div>
         <label>
-          Filter cluster ID{" "}
+          Search cluster ID, range, or CID{" "}
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="e.g. 20-50 or 1,3,5 or 2-10, 15"
+            onChange={(e) => {
+              setPage(0);
+              setSearch(e.target.value);
+            }}
+            placeholder="20–50, 1,3,5, or CID:8442"
             aria-invalid={Boolean(idFilter.error)}
             aria-describedby="cluster-filter-help"
             aria-label="Filter cluster ID"
@@ -247,6 +316,31 @@ export function CandidateBrowser({
           </select>
         </label>
       </div>
+      {showRAM && (
+        <details>
+          <summary>RAM display</summary>
+          <label>
+            MPI ranks{" "}
+            <select
+              value={processes}
+              onChange={(event) => setProcesses(Number(event.target.value))}
+            >
+              {execution.ESTIMATION_PROCESS_COUNTS.map((ranks) => (
+                <option key={ranks}>{ranks}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={ramTotal}
+              onChange={(event) => setRamTotal(event.target.checked)}
+            />{" "}
+            Total job estimate
+          </label>
+          {ram.error && <p role="alert">{ram.error}</p>}
+        </details>
+      )}
       {idFilter.error && (
         <p
           id="cluster-filter-help"
@@ -272,7 +366,11 @@ export function CandidateBrowser({
           <div className="controls selection-controls">
             <button
               disabled={!candidates.length || busy}
-              onClick={() => setSelected(new Set(candidates.map((c) => c.id)))}
+              onClick={() =>
+                setSelected(
+                  new Set([...selected, ...candidates.map((c) => c.id)]),
+                )
+              }
             >
               Select all matching ({candidates.length})
             </button>
@@ -285,55 +383,100 @@ export function CandidateBrowser({
               </button>
             )}
             {selectedIDs.length > 0 && (
-              <span role="status">{selectedIDs.length} selected</span>
+              <span role="status">
+                {selectedIDs.length} selected
+                {outside > 0 && ` · ${outside} outside filters`}
+              </span>
             )}
           </div>
           {selectedIDs.length > 0 && (
-            <BatchControls
-              ids={selectedIDs}
-              runtimes={data.queue?.runtimes}
-              onQueued={() => {
-                void refresh();
-                location.hash = "queue";
-              }}
-            />
+            <a className="primary-link" href="#/simulations/new?selection=1">
+              Configure simulation
+            </a>
           )}
         </>
       )}
       {view === "tiles" ? (
-        <div className="candidate-grid">
-          {candidates.map((c) => (
-            <div
-              className={`candidate-tile ${selected.has(c.id) ? "selected" : ""}`}
-              key={c.id}
-            >
-              {live && (
-                <label
-                  className="tile-selection"
-                  title={`Select cluster ${c.id}`}
+        <>
+          <div className="candidate-grid">
+            {candidates
+              .slice(
+                visiblePage * TILE_PAGE_SIZE,
+                (visiblePage + 1) * TILE_PAGE_SIZE,
+              )
+              .map((c) => (
+                <div
+                  className={`candidate-tile ${selected.has(c.id) ? "selected" : ""}`}
+                  key={c.id}
                 >
-                  <input
-                    type="checkbox"
-                    aria-label={`Select cluster ${c.id}`}
-                    checked={selected.has(c.id)}
-                    onChange={() => toggle(c.id)}
-                  />
-                </label>
-              )}
-              <a
-                className="tile-entry"
-                href={`#candidate/${c.id}`}
-                aria-label={`Open cluster ${c.id}`}
+                  {live && (
+                    <label
+                      className="tile-selection"
+                      title={`Select cluster ${c.id}`}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Select cluster ${c.id}`}
+                        checked={selected.has(c.id)}
+                        onChange={() => toggle(c.id)}
+                      />
+                    </label>
+                  )}
+                  <a
+                    className="tile-entry"
+                    href={`#/candidates/${c.id}`}
+                    aria-label={`Open cluster ${c.id}`}
+                  >
+                    <strong className="tile-cluster">Cluster {c.id}</strong>
+                  </a>
+                  {diagramContent(c, true)}
+                  {live && !index.diagrams.has(c.id) && (
+                    <button
+                      disabled={
+                        busy || index.active.has(`${c.id}/diagram/candidate`)
+                      }
+                      onClick={() =>
+                        action("tasks", { kind: "diagram", candidate: c.id })
+                      }
+                    >
+                      Generate diagram
+                    </button>
+                  )}
+                  <span className="tile-representative">
+                    Representative CID <PubChemLink cid={c.cid} />
+                  </span>
+                  {c.task_summary?.latestPreparation && (
+                    <span className="tile-status">{preparationLabel(c)}</span>
+                  )}
+                </div>
+              ))}
+          </div>
+          {candidates.length > 0 && (
+            <nav className="controls" aria-label="Candidate pages">
+              <button
+                disabled={visiblePage === 0}
+                onClick={() => {
+                  setPage(visiblePage - 1);
+                  window.scrollTo(0, 0);
+                }}
               >
-                <strong className="tile-cluster">Cluster {c.id}</strong>
-                {diagramContent(c, true)}
-              </a>
-              <span className="tile-representative">
-                Representative CID <PubChemLink cid={c.cid} />
+                Previous
+              </button>
+              <span role="status">
+                Page {visiblePage + 1} of {lastPage + 1}
               </span>
-            </div>
-          ))}
-        </div>
+              <button
+                disabled={visiblePage === lastPage}
+                onClick={() => {
+                  setPage(visiblePage + 1);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                Next
+              </button>
+            </nav>
+          )}
+        </>
       ) : (
         <>
           <Suspense fallback={<p role="status">Loading rows…</p>}>
@@ -343,10 +486,22 @@ export function CandidateBrowser({
               busy={busy}
               action={action}
               selected={selected}
-              onSelection={setSelected}
+              onSelection={(visibleSelection) =>
+                setSelected((previous) => {
+                  const currentMatches = new Set(
+                    candidates.map((candidate) => candidate.id),
+                  );
+                  return new Set(
+                    [...previous]
+                      .filter((id) => !currentMatches.has(id))
+                      .concat([...visibleSelection]),
+                  );
+                })
+              }
               sort={sort}
               direction={direction}
               onSort={(field, nextDirection) => {
+                setPage(0);
                 setSort(field);
                 setDirection(nextDirection);
               }}
@@ -354,27 +509,11 @@ export function CandidateBrowser({
               latestDiagram={index.latestDiagram}
               prepared={index.prepared}
               active={index.active}
-              onRun={(candidate, system) => setRun({ candidate, system })}
+              onRun={(candidate, system) => {
+                location.hash = `/simulations/new?candidate=${candidate}&system=${system}`;
+              }}
             />
           </Suspense>
-          {live && run && (
-            <section
-              ref={runPanel}
-              className="grid-run-controls"
-              aria-label={`Run controls for cluster ${run.candidate}`}
-            >
-              <h3>Cluster {run.candidate}</h3>
-              <button onClick={() => setRun(null)}>Close run controls</button>
-              <RunControls
-                key={run.candidate + run.system}
-                candidate={run.candidate}
-                system={run.system}
-                runtimes={data.queue?.runtimes}
-                versions={data.input_versions}
-                action={action}
-              />
-            </section>
-          )}
         </>
       )}
     </>

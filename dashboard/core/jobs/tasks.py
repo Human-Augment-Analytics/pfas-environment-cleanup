@@ -115,6 +115,7 @@ class Manager:
         self.running = {}
         self.previews = {}
         self.workflow_previews: dict[str, workflow_models.Review] = {}
+        self.workflow_group_previews: dict[str, tuple[workflow_models.Review, ...]] = {}
 
     def restore_settings(self) -> dict:
         ceiling = memory_ceiling() * 9 // 10

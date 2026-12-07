@@ -57,6 +57,11 @@ def describe_review(manager: "Manager", token: str, review: Review) -> dict:
     return {
         "preview_id": token,
         "geometry_hash": review.geometry_hash,
+        "system": workflow_results.system_label(review.specification),
+        "starting_pose": review.specification.provenance,
+        "spins": {
+            name: asdict(spin) for name, spin in review.specification.spins.items()
+        },
         "energy_methods": [asdict(method) for method in review.specification.methods],
         "legs": legs,
         # The native local queue executes one leg at a time.
@@ -208,34 +213,52 @@ def stage(
     return task
 
 
-def publish(manager: "Manager", token: str, reviewed: Review) -> str:
+def stage_workflow(
+    manager: "Manager",
+    reviewed: Review,
+    identifier: str,
+    directories: list[Path],
+    artifacts: dict[str, Path],
+    group_id: str | None = None,
+) -> tuple[dict, list[dict]]:
     specification = reviewed.specification
-    id = reviewed.workflow_id or token
     workflow = (
-        workflow_models.require_workflow(manager.store, id)
+        workflow_models.require_workflow(manager.store, identifier)
         if reviewed.workflow_id
         else {
-            "id": id,
+            "id": identifier,
             "candidate": specification.candidate,
             "created": persistence.now(),
             "geometry_hash": reviewed.geometry_hash,
             "attempts": {},
+            "group_id": group_id,
         }
     )
-    workflow["specification"] = asdict(specification)
-    workflow["groups"] = reviewed.groups
+    workflow.update(specification=asdict(specification), groups=reviewed.groups)
+    tasks = [stage(manager, leg, directories, artifacts) for leg in reviewed.legs]
+    for leg, task in zip(reviewed.legs, tasks, strict=True):
+        workflow["attempts"].setdefault(leg["key"], []).append(task["id"])
+    return workflow, tasks
+
+
+def publish(manager: "Manager", token: str, reviewed: Review) -> str:
+    identifier = reviewed.workflow_id or token
     directories: list[Path] = []
     artifacts: dict[str, Path] = {}
     try:
-        tasks = [stage(manager, leg, directories, artifacts) for leg in reviewed.legs]
-        for leg, task in zip(reviewed.legs, tasks, strict=True):
-            workflow["attempts"].setdefault(leg["key"], []).append(task["id"])
+        workflow, tasks = stage_workflow(
+            manager, reviewed, identifier, directories, artifacts
+        )
         manager.store.publish_workflow(token, workflow, tasks, artifacts)
     except Exception:
-        for directory in directories:
-            shutil.rmtree(directory, ignore_errors=True)
+        discard_staged(directories)
         raise
-    return id
+    return identifier
+
+
+def discard_staged(directories: list[Path]) -> None:
+    for directory in directories:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def submit(manager: "Manager", token: str) -> dict:

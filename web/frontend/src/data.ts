@@ -167,23 +167,12 @@ export type Preview = {
   pseudopotentials: Record<string, string>;
   geometry: Geometry;
 };
-declare const __DATA_MODE__: Data["mode"];
-
-export async function readLive(): Promise<Data> {
-  const response = await fetch("/api/data");
-  if (!response.ok) throw new Error("Cannot load dashboard data");
-  return response.json();
-}
-
 export async function readSnapshot(): Promise<Data> {
   const response = await fetch(new URL("snapshot/data.json", document.baseURI));
   if (!response.ok) throw new Error("Cannot load exported snapshot");
   return response.json();
 }
 
-export async function read(): Promise<Data> {
-  return __DATA_MODE__ === "snapshot" ? readSnapshot() : readLive();
-}
 export async function post<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch("/api/" + path, {
     method: "POST",

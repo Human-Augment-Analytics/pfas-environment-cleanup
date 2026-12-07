@@ -4,8 +4,8 @@ import math
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from dashboard.core import models
-from dashboard.core.chemistry import calculations, interaction
+from dashboard.core import candidates, models
+from dashboard.core.chemistry import calculations, interaction, starting_pose
 from dashboard.core.jobs import measurements, workflow_models, workflow_planning
 from dashboard.core.jobs.workflow_models import Phase, Specification
 
@@ -24,6 +24,11 @@ def describe_leg(manager: "Manager", ids: list[str]) -> dict:
 
 
 def attempt_details(manager: "Manager", task: models.TaskRecord) -> dict:
+    created, started, ended = (
+        task.get("created"),
+        task.get("started"),
+        task.get("ended"),
+    )
     return {
         "task_id": task["id"],
         "status": task["status"],
@@ -39,6 +44,15 @@ def attempt_details(manager: "Manager", task: models.TaskRecord) -> dict:
         "energy_eh": interaction.accepted_hartree(task),
         "accepted": measurements.measurement_accepted(task),
         "artifacts": task["artifacts"],
+        "resources": task.get("resources"),
+        "started": task.get("started"),
+        "scheduler": task.get("scheduler"),
+        "dashboard_seconds": manager.elapsed_seconds(started, ended)
+        if started and ended
+        else None,
+        "queue_seconds": manager.elapsed_seconds(created, started)
+        if created and started
+        else None,
         "created": task["created"],
         "ended": task["ended"],
     }
@@ -168,6 +182,9 @@ def describe_status(
         "total_wall_seconds": complete_total(observations, "wall_seconds"),
         "total_cpu_hours": complete_total(observations, "cpu_hours"),
         "objective": specification.objective,
+        "system_source": specification.source,
+        "starting_pose": specification.provenance,
+        "spins": {leg: asdict(spin) for leg, spin in specification.spins.items()},
         "phase": specification.phase,
         "methods": methods,
         "pose_groups": {name: rows for name, rows in groups.items() if name},
@@ -189,10 +206,27 @@ def describe_status(
         "spread_kcal_mol": spread,
         "review_spread": spread is not None
         and spread >= interaction.REVIEW_SPREAD_KCAL_MOL,
-        "system": "PF4–β-cyclodextrin"
-        if specification.xyz is None
-        else f"Candidate {workflow['candidate']} custom complex",
+        "system": system_label(specification),
         "elapsed_seconds": measurements.elapsed(workflow["created"], max(ended))
         if ended and all(ended)
         else None,
     }
+
+
+def system_label(specification: Specification) -> str:
+    if specification.xyz is None:
+        return "PF4–β-cyclodextrin"
+    candidate = f"Cluster {specification.candidate}"
+    if specification.source != workflow_models.SystemSource.CANDIDATE_TFA:
+        return f"{candidate} custom complex"
+    guest = (
+        (specification.provenance or {})
+        .get("components", {})
+        .get("guest", {})
+        .get("smiles")
+    )
+    identity = {
+        candidates.TFA["smiles"]: "neutral TFA",
+        starting_pose.TRIFLUOROACETATE: "trifluoroacetate",
+    }.get(guest, "alternate adsorbate")
+    return f"{candidate} + {identity}"

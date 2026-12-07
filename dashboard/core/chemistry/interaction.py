@@ -1,11 +1,14 @@
 """Geometry, energy definitions, and read-only PF4 benchmark data."""
 
 import csv
+from bisect import bisect_left, bisect_right
+from collections.abc import Mapping
 from dataclasses import dataclass
+from math import dist
 from pathlib import Path
 
-from dashboard.core import config, execution, models
-from dashboard.core.chemistry import engine_results, engines, xyz
+from dashboard.core import config, execution
+from dashboard.core.chemistry import benchmark, engine_results, engines, xyz
 
 EV_PER_HARTREE = 27.211386245988
 EV = "eV"
@@ -13,6 +16,7 @@ HARTREE_TO_KCAL_MOL = 627.5094740631
 SECONDS_PER_HOUR = 3600
 REVIEW_SPREAD_KCAL_MOL = 5
 LEGS = ("complex", "host", "guest")
+MIN_FRAGMENT_DISTANCE_ANGSTROM = 0.5
 PF4_ID = "historical-pf4-2026-12-01"
 PF4_ROOT = config.ROOT / "experiments" / "pf4"
 PF4_GEOMETRIES = PF4_ROOT / "geometries"
@@ -77,15 +81,28 @@ def split_complex(
     return legs
 
 
+def validate_fragment_spacing(host: xyz.Geometry, guest: xyz.Geometry) -> None:
+    """Reject overlapping fragments, narrowing comparisons by their x coordinates."""
+    spacing = MIN_FRAGMENT_DISTANCE_ANGSTROM
+    host_points = sorted(xyz.atom(line)[1] for line in host.coordinates.splitlines())
+    host_x = [point[0] for point in host_points]
+    for line in guest.coordinates.splitlines():
+        _, point = xyz.atom(line)
+        first = bisect_left(host_x, point[0] - spacing)
+        last = bisect_right(host_x, point[0] + spacing)
+        if any(dist(point, neighbor) < spacing for neighbor in host_points[first:last]):
+            raise ValueError("Starting pose contains overlapping host and guest atoms")
+
+
 def energy_kcal_mol(values: dict[str, float]) -> float:
     return (values["complex"] - values["host"] - values["guest"]) * HARTREE_TO_KCAL_MOL
 
 
-def accepted_hartree(task: models.TaskRecord) -> float | None:
+def accepted_hartree(task: Mapping[str, object]) -> float | None:
     result = task.get("scientific_result")
     if (
-        result is None
-        or task["status"] != execution.TaskStatus.SUCCEEDED
+        not isinstance(result, Mapping)
+        or task.get("status") != execution.TaskStatus.SUCCEEDED
         or task.get("exit_code") != 0
         or result.get("accepted") is not True
         or result.get("converged") is not True
@@ -165,6 +182,16 @@ def historical_geometries() -> dict[str, str]:
     }
 
 
+def experimental_pf4() -> dict:
+    data = next(item for item in benchmark.read_references() if item.guest == "PF4")
+    return {
+        "energy_kcal_mol": data.reference,
+        "source": data.reference_source,
+        "temperature_k": benchmark.TEMPERATURE_K,
+        "uncertainty_kcal_mol": data.uncertainty,
+    }
+
+
 def pf4_reference() -> dict:
     rows = historical_rows(PF4_ROOT / "measurements.csv")
     triplets = historical_triplets(rows)
@@ -187,6 +214,7 @@ def pf4_reference() -> dict:
         "attempts": rows,
         "spread_kcal_mol": max(energies) - min(energies),
         "cpu_cost_ratio": max(costs) / min(costs),
+        "experimental": experimental_pf4(),
         "published": {
             "electronic_kcal_mol": -51.96,
             "binding_free_energy_kcal_mol": -4.84,

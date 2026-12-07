@@ -114,9 +114,13 @@ def plot(energies: list[BindingEnergy], output: Path) -> None:
     plt.close(figure)
 
 
-def main(*, output: Path) -> None:
+def read_references() -> list[BindingEnergy]:
     with REFERENCE_CSV.open(newline="") as source:
-        energies = [read_energy(row) for row in csv.DictReader(source)]
+        return [read_energy(row) for row in csv.DictReader(source)]
+
+
+def main(*, output: Path) -> None:
+    energies = read_references()
     output.mkdir(parents=True, exist_ok=True)
     plot(energies, output / PLOT_FILE)
     print(f"Wacławek et al. | {SOURCE}")
