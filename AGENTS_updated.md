@@ -123,3 +123,14 @@ Updated 2026-12-08 during the engine adapter refactor:
 - Archive an inspectable, hashed calculation recipe and a standalone
   PySCF driver. Keep executable probes, installed version evidence, and
   scientific smoke evidence distinct.
+
+Updated 2026-12-08 during the minimal CLI implementation:
+
+- Prefer a standalone, standard-library CLI that prints inspectable commands or
+  Slurm scripts from explicit flags and native argument vectors. Keep setup
+  separate, leave execution to the shell, and avoid engine catalogs, implicit MPI
+  choices, runtime configuration, and dashboard orchestration dependencies.
+
+- CLI help must teach usage: show examples, explain flags and defaults, use a
+  meaningful program name, show top-level help on bare invocation, and show
+  subcommand-specific guidance for missing required command input.

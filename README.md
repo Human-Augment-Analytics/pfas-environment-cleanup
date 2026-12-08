@@ -638,3 +638,31 @@ all clusters. See [dashboard setup, chemistry, QE, and snapshot publishing](docs
 The dashboard also supports selection from filtered tiles/rows, bulk preparation
 and QE batches, persistent queue controls, and optional Apptainer memory isolation
 with bounded parallel container jobs. See [dashboard setup and queue documentation](docs/dashboard.md#selected-batches-and-job-queue).
+
+### Minimal engine command CLI
+
+From the repository root, use Python 3.12 or later to print Bash scripts without
+installing dashboard dependencies. Nothing is executed or written by the CLI.
+
+```bash
+python -m engine_cli command --local --native -- pw.x -in input.in
+python -m engine_cli command --apptainer --image qe.sif -- pw.x -in input.in
+python -m engine_cli command --slurm --mem 4G --time 00:30:00 -- orca input.in > job.sh
+sbatch job.sh
+python -m engine_cli command --slurm --apptainer --image qe.sif -- pw.x -in input.in | sbatch
+python -m engine_cli setup --module quantum-espresso --module-init /path/to/modules.sh
+python -m engine_cli setup --venv .venv
+python -m engine_cli setup --definition containers/chemistry.def --image qe.sif
+```
+
+Use `--help` after either subcommand for options. Local and native are defaults.
+Pipe local output into `bash` to run it. Source setup output to affect your current
+shell: `source <(python -m engine_cli setup --venv .venv)`.
+Setup options also work on `command`; virtual environment activation applies only
+to native execution. Software installations and native scientific inputs remain
+externally managed. Paths are resolved when printing; Slurm needs those paths on
+the execution host. Apptainer exposes `--workdir` (default: current directory) at
+`/work`; supporting files must be in that directory or the image.
+MPI launchers and thread settings remain explicit in your native command.
+Slurm requests one node, one task, and one CPU per task unless task/CPU flags are
+supplied. No configuration files, engine presets, monitoring, or automatic setup.
