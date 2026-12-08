@@ -1,12 +1,18 @@
 """Build isolated Quickstep calculations and declare their data files."""
 
 import math
+from pathlib import Path
 
 from dashboard.core import execution
-from dashboard.core.backends.specs import CommandSpec, FileDependency
+from dashboard.core.backends.specs import (
+    CommandSpec,
+    EnvironmentVariable,
+    FileDependency,
+)
 from dashboard.core.chemistry import xyz
 from dashboard.core.chemistry.engine_adapters import base, output
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
+from engines.core import command_builders
 
 OPERATIONS = (Operation.SINGLE_POINT, Operation.OPTIMIZATION)
 BASIS_FILE = "basis.dat"
@@ -98,9 +104,22 @@ def cell(geometry: xyz.Geometry) -> str:
     return " ".join(map(str, lengths))
 
 
+def command_builder(
+    calculation: base.Calculation,
+) -> command_builders.CP2KCommandBuilder:
+    """Construct from already archived native inputs; staging stays in the queue."""
+    return command_builders.CP2KCommandBuilder(
+        input_file=Path(execution.INPUT_FILE),
+        basis_file=Path(BASIS_FILE),
+        potential_file=Path(POTENTIAL_FILE),
+        executable=Engine.CP2K,
+        cpus=calculation.cpus,
+    )
+
+
 def arguments(calculation: base.Calculation) -> tuple[str, ...]:
-    """Return the CP2K flag for reading the generated Quickstep deck."""
-    return "-i", execution.INPUT_FILE
+    """Use the standalone scientific argv while retaining logical runtime resolution."""
+    return tuple(command_builder(calculation).get_command()[1:])
 
 
 def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
@@ -112,7 +131,10 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
         input_text(calculation, frame),
         PROTOCOL,
         (base.InputArtifact(base.SOURCE_FILE, frame.xyz),),
-        base.thread_environment(calculation.cpus),
+        tuple(
+            EnvironmentVariable(name, value)
+            for name, value in command_builder(calculation).get_environment().items()
+        ),
         DEPENDENCIES,
     )
 

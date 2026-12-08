@@ -21,6 +21,7 @@ class ApptainerArgs:
     image: Path
     binds: tuple[str, ...] = ()
     executable: str = "apptainer"
+    cleanenv: bool = True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -32,6 +33,8 @@ class ModuleArgs:
 
 @dataclass(frozen=True, kw_only=True)
 class SrunArgs:
+    executable: str = "srun"
+    cpu_bind: str | None = None
     ntasks: int | None = None
     cpus_per_task: int | None = None
     mpi: str | None = None
@@ -40,6 +43,7 @@ class SrunArgs:
 
 @dataclass(frozen=True, kw_only=True)
 class SbatchArgs:
+    nodes: int = 1
     ntasks: int = 1
     cpus_per_task: int = 1
     mem: str | None = None
@@ -112,10 +116,12 @@ def srun_command(
     cpus_per_task: int | None = None,
     mpi: str | None = None,
     exact: bool = True,
+    executable: str = "srun",
+    cpu_bind: str | None = None,
 ) -> list[str]:
     """Launch a step; absent resource flags inherit the current allocation."""
     require_command(argv=argv)
-    command = ["srun"]
+    command = [executable]
     for name, value in (("ntasks", ntasks), ("cpus-per-task", cpus_per_task)):
         if value is not None:
             if type(value) is not int or value < 1:
@@ -124,7 +130,15 @@ def srun_command(
     if mpi is not None:
         validate_resource(name="mpi", value=mpi)
         command.append(f"--mpi={mpi}")
-    return [*command, *(["--exact"] if exact else []), "--", *argv]
+    if cpu_bind is not None:
+        validate_resource(name="cpu-bind", value=cpu_bind)
+    return [
+        *command,
+        *(["--exact"] if exact else []),
+        *([f"--cpu-bind={cpu_bind}"] if cpu_bind else []),
+        "--",
+        *argv,
+    ]
 
 
 def _validate_step(*, srun: SrunArgs, sbatch: SbatchArgs) -> None:
@@ -177,6 +191,7 @@ def _software_command(
         image=str(apptainer.image.absolute()),
         binds=apptainer.binds,
         executable=apptainer.executable,
+        cleanenv=apptainer.cleanenv,
     )
 
 
@@ -195,6 +210,7 @@ def apptainer_command(
     env: Mapping[str, str] | None = None,
     binds: Sequence[str] = (),
     executable: str = "apptainer",
+    cleanenv: bool = False,
 ) -> list[str]:
     """Wrap a native command; paths are literal and must be valid at execution."""
     require_command(argv=argv)
@@ -203,6 +219,7 @@ def apptainer_command(
     command = [
         executable,
         "exec",
+        *(["--cleanenv"] if cleanenv else []),
         "--bind",
         f"{workdir}:{CONTAINER_WORKDIR}",
         "--pwd",
@@ -245,6 +262,7 @@ def apptainer_pull(*, image: str, uri: str, executable: str = "apptainer") -> li
 def sbatch_command(
     *,
     argv: Sequence[str],
+    nodes: int | None = None,
     ntasks: int | None = None,
     cpus_per_task: int | None = None,
     mem: str | None = None,
@@ -256,7 +274,11 @@ def sbatch_command(
     """Wrap any command in sbatch; omitted resources use scheduler defaults."""
     require_command(argv=argv)
     command = ["sbatch"]
-    for name, value in (("ntasks", ntasks), ("cpus-per-task", cpus_per_task)):
+    for name, value in (
+        ("nodes", nodes),
+        ("ntasks", ntasks),
+        ("cpus-per-task", cpus_per_task),
+    ):
         if value is not None:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
@@ -318,6 +340,7 @@ def apptainer_command_from_builder(
         image=str(container_dir.absolute() / builder.IMAGE),
         workdir=str(workdir.absolute()),
         env=builder.get_environment(),
+        cleanenv=True,
     )
 
 

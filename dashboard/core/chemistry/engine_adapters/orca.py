@@ -1,10 +1,13 @@
 """Render bounded ORCA molecular DFT decks."""
 
+from pathlib import Path
+
 from dashboard.core import execution
-from dashboard.core.backends.specs import CommandSpec
+from dashboard.core.backends.specs import CommandSpec, EnvironmentVariable
 from dashboard.core.chemistry import xyz
 from dashboard.core.chemistry.engine_adapters import base, output
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
+from engines.core import command_builders
 
 OPERATIONS = (Operation.SINGLE_POINT, Operation.OPTIMIZATION)
 PROTOCOL = "r2SCAN-3c TightSCF"
@@ -22,9 +25,20 @@ def input_text(calculation: base.Calculation, geometry: xyz.Geometry) -> str:
     )
 
 
+def command_builder(
+    calculation: base.Calculation,
+) -> command_builders.ORCACommandBuilder:
+    """Construct from already archived native inputs; staging stays in the queue."""
+    return command_builders.ORCACommandBuilder(
+        input_file=Path(execution.INPUT_FILE),
+        executable=Engine.ORCA,
+        cpus=calculation.cpus,
+    )
+
+
 def arguments(calculation: base.Calculation) -> tuple[str, ...]:
-    """Use the deck filename expected by ORCA and its output naming rules."""
-    return (execution.INPUT_FILE,)
+    """Use the standalone scientific argv while retaining logical runtime resolution."""
+    return tuple(command_builder(calculation).get_command()[1:])
 
 
 def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
@@ -36,7 +50,10 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
         input_text(calculation, frame),
         PROTOCOL,
         (base.InputArtifact(base.SOURCE_FILE, frame.xyz),),
-        base.thread_environment(calculation.cpus),
+        tuple(
+            EnvironmentVariable(name, value)
+            for name, value in command_builder(calculation).get_environment().items()
+        ),
     )
 
 

@@ -23,6 +23,7 @@ from dashboard.core.config import Config
 from dashboard.core.jobs.tasks import Manager
 from dashboard.core.slurm.export import write_direct_job
 from dashboard.core.slurm.scheduler import read_result
+from engine_cli import metadata
 
 WATER = "3\nFixed water\nO 0 0 0\nH 0.758602 0 0.504284\nH -0.758602 0 0.504284\n"
 PYSCF_MARKER = pyscf_point.RESULT_PREFIX
@@ -142,6 +143,7 @@ def test_queued_molecular_attempt_can_be_canceled_after_reopen(
 ) -> None:
     manager = molecular_manager
     initial = manager.queue_request(review(manager, "local"))
+    manager.close()
     reopened = Manager(manager.config, manager.candidates)
     try:
         reopened.cancel_task(initial["id"])
@@ -320,10 +322,15 @@ def test_cp2k_prepares_deck_and_data_files(
         "geometry.xyz": geometry.xyz,
         "basis.dat": "fixture basis\n",
         "potential.dat": "fixture potential\n",
+        metadata.OBSERVATION_SCRIPT_FILE: metadata.OBSERVATION_SCRIPT,
     }
     assert job.command == [
         "env",
+        "--",
         *(f"{name}=1" for name in execution.THREAD_ENV_VARS),
+        "bash",
+        metadata.OBSERVATION_SCRIPT_FILE,
+        metadata.OBSERVATION_FILE,
         str(driver),
         "-i",
         execution.INPUT_FILE,
@@ -352,10 +359,18 @@ def test_censo_prepares_ensemble_and_worker_settings(
     assert job.text == source.replace("Fixed water", "CONF1 -76.125") + source.replace(
         "Fixed water", "CONF2"
     )
-    assert job.files == {"censo.ini": settings, "geometry.xyz": job.text}
+    assert job.files == {
+        "censo.ini": settings,
+        "geometry.xyz": job.text,
+        metadata.OBSERVATION_SCRIPT_FILE: metadata.OBSERVATION_SCRIPT,
+    }
     assert job.command == [
         "env",
+        "--",
         *(f"{name}=1" for name in execution.THREAD_ENV_VARS),
+        "bash",
+        metadata.OBSERVATION_SCRIPT_FILE,
+        metadata.OBSERVATION_FILE,
         str(driver),
         "-i",
         "geometry.xyz",
@@ -531,8 +546,15 @@ def test_container_identity_is_archived_and_checked_before_launch(
     replay = ["bash", str(directory / reproducibility.REPLAY_FILE)]
     subprocess.run(replay, cwd=tmp_path, check=True, capture_output=True, timeout=5)
     arguments = marker.read_text().splitlines()
-    assert f"{directory}:/work" in arguments
-    assert arguments[arguments.index(str(image)) + 1] == "/opt/bin/xtb"
+    assert (
+        ".:/work" in arguments
+    )  # Relative bind resolves in the replay calculation directory.
+    assert arguments[arguments.index(str(image)) + 1 :][:4] == [
+        "bash",
+        metadata.OBSERVATION_SCRIPT_FILE,
+        metadata.OBSERVATION_FILE,
+        "/opt/bin/xtb",
+    ]
 
     marker.unlink()
     image.write_text("changed image")

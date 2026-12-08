@@ -1,3 +1,4 @@
+import { RecipeDetails } from "./features/jobs/RecipeDetails";
 import { Task, Action } from "./data";
 import { OptimizationDetails } from "./OptimizationDetails";
 export function TaskHistory({
@@ -70,7 +71,8 @@ export function TaskHistory({
             </p>
           )}
           {t.error && <p className="error">{t.error}</p>}
-          {t.command && <code>{t.command.join(" ")}</code>}
+          {t.command && <code>{JSON.stringify(t.command)}</code>}
+          {live && <RecipeDetails id={t.id} />}
           {t.evidence && (
             <p>
               Energy: {t.evidence.energy_ry ?? "unavailable"} Ry (

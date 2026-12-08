@@ -5,17 +5,21 @@ import math
 from collections.abc import Sequence
 from pathlib import Path
 
-from dashboard.core.backends.specs import CommandSpec, FileDependency
+from dashboard.core.backends.specs import (
+    CommandSpec,
+    EnvironmentVariable,
+    FileDependency,
+)
 from dashboard.core.chemistry import xyz
 from dashboard.core.chemistry.engine_adapters import base, output
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
+from engines.core import command_builders
 
 OPERATIONS = (Operation.REFINEMENT,)
 PROTOCOL = "CENSO per-run refinement"
 CONFIG_FILE = "censo.ini"
 MIN_ENSEMBLE_SIZE = 2
 MAX_ENSEMBLE_SIZE = 20
-WORKER_THREADS = 1
 DEPENDENCIES = (
     FileDependency("config", CONFIG_FILE, (("paths", "orca"), ("paths", "xtb"))),
 )
@@ -43,20 +47,23 @@ def conformer_comment(frame: xyz.Geometry, number: int) -> str:
     return name
 
 
-def arguments(calculation: base.Calculation) -> tuple[str, ...]:
-    """Give CENSO the CPU budget while reserving one thread per worker."""
-    return (
-        "-i",
-        base.SOURCE_FILE,
-        "--refinement",
-        "--inprc",
-        CONFIG_FILE,
-        "--maxcores",
-        str(calculation.cpus),
-        "--omp-min",
-        str(WORKER_THREADS),
-        *base.charge_spin_arguments(calculation, "-c", "-u"),
+def command_builder(
+    calculation: base.Calculation,
+) -> command_builders.CENSOCommandBuilder:
+    """Construct from already archived native inputs; staging stays in the queue."""
+    return command_builders.CENSOCommandBuilder(
+        input_file=Path(base.SOURCE_FILE),
+        input_name=base.SOURCE_FILE,
+        config_file=Path(CONFIG_FILE),
+        charge=calculation.charge,
+        multiplicity=calculation.multiplicity,
+        cpus=calculation.cpus,
     )
+
+
+def arguments(calculation: base.Calculation) -> tuple[str, ...]:
+    """Use the standalone scientific argv while retaining logical runtime resolution."""
+    return tuple(command_builder(calculation).get_command()[1:])
 
 
 def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
@@ -73,7 +80,10 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
         source,
         PROTOCOL,
         (base.InputArtifact(base.SOURCE_FILE, source),),
-        base.thread_environment(WORKER_THREADS),
+        tuple(
+            EnvironmentVariable(name, value)
+            for name, value in command_builder(calculation).get_environment().items()
+        ),
         DEPENDENCIES,
     )
 

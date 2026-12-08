@@ -62,14 +62,16 @@ def start_vite(frontend: Path, host: str, port: int) -> subprocess.Popen[bytes]:
     )
 
 
-def serve(frontend: Path, host: str, port: int, dev: bool) -> None:
+def serve(
+    frontend: Path, host: str, port: int, dev: bool, frontend_enabled: bool = False
+) -> None:
     import uvicorn
 
     from dashboard.app.server import create_app
 
     # Development uses Vite; production serves an already built page in FastAPI.
     vite = start_vite(frontend, host, port) if dev else None
-    if not dev:
+    if frontend_enabled and not dev:
         subprocess.run(
             ["npm", "run", "build"],
             cwd=frontend,
@@ -92,10 +94,14 @@ def main(
     host: str = "127.0.0.1",
     port: int = 8000,
     output: str | None = None,
+    frontend_enabled: bool = False,
 ) -> None:
     frontend = configuration.ROOT / "web/frontend"
-    subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=frontend, check=True)
+    if action == "export" or dev or frontend_enabled:
+        subprocess.run(
+            ["npm", "ci", "--no-audit", "--no-fund"], cwd=frontend, check=True
+        )
     if action == "export":
         export_snapshot(frontend, export_destination(output))
     else:
-        serve(frontend, host, port, dev)
+        serve(frontend, host, port, dev, frontend_enabled)

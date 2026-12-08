@@ -97,6 +97,7 @@ def test_successor_is_fresh_bounded_and_duplicate_safe(manager: Manager) -> None
     assert (
         "restart_mode='from_scratch'" in (directory / execution.INPUT_FILE).read_text()
     )
+    manager.close()
     restarted = Manager(manager.config, manager.candidates, recover=False)
     try:
         advance(restarted, parent)

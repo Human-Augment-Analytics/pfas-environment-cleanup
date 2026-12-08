@@ -204,3 +204,33 @@ Updated 2026-12-08 during native/module/Slurm standalone composition:
 - Keep the default notebook executable without engines, SIFs, modules or Slurm.
   External probes and execution are opt-in; persistent shared workdirs are required
   for real submissions. Stop before dashboard integration.
+
+
+Updated 2026-12-08 during CLI-first application integration:
+
+- Applications consume all seven standalone native command builders without
+  restaging already archived inputs. Preserve calculation-relative filenames,
+  scientific decks, restricted presets, dependency configuration and acceptance.
+- Keep one backend queue owner per artifact directory, claimed before recovery.
+  CLI mutations go through the existing HTTP API. Preserve the explicitly limited
+  one-shot Slurm dispatcher under its existing cross-process mutation locks;
+  it must not start workers or recover local processes.
+- Keep Action as the shared request schema. A scientific CLI submission requires
+  its exact review token. Retrying creates a fresh review, never an implicit run;
+  replay inspection never executes. Store original requests for reliable retries.
+- Backend-only startup must not invoke Node/npm. Make frontend builds explicit.
+- Distinguish configured software, submission-host observations and scientific
+  execution observations. Use a small hashed shell observer after software setup;
+  compute jobs do not need dashboard Python or SQLite. Unknown facts stay unknown.
+- Reuse standalone module/native/Apptainer/srun constructors beneath existing
+  image guards, workstation isolation and rich Slurm scripts. Preserve verified
+  MPI launchers and do not purge established host modules during migration.
+- Prefer high-level cleanenv and one-node defaults while preserving low-level
+  inherited-environment/scheduler-default compatibility. Supporting a resource
+  flag does not validate multi-node scientific operation.
+- Keep example notebook science construction-only; temporary inputs must never
+  be submitted asynchronously. Reject CREST dependency probe overrides that do
+  not select its actual dependency; CENSO's supplied config remains authoritative.
+- These integration instructions supersede the earlier task-specific instruction
+  to stop before dashboard integration. Persisted existing-allocation execution
+  still needs a reviewed resource model; command composition alone is insufficient.

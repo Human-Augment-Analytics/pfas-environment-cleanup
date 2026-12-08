@@ -77,7 +77,7 @@ function RuntimeTable({
                 {runtime.version && (
                   <>
                     {" "}
-                    · <code>{runtime.version}</code>
+                    · configured version <code>{runtime.version}</code>
                   </>
                 )}
               </td>
@@ -197,7 +197,10 @@ export default function EnvironmentPage({
         <h1>Environment</h1>
         <p>
           Computational targets, calculation engines, and the evidence used to
-          verify their runtimes.
+          verify their runtimes. Configured versions are operator declarations;
+          observed versions are available in job reproducibility metadata. A
+          missing login-node executable does not establish compute-node absence.
+          This page never allocates compute resources.
         </p>
         {!live && (
           <p role="status">

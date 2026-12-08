@@ -1,9 +1,12 @@
 """Prepare standalone GFN2-xTB energy and geometry optimization jobs."""
 
+from pathlib import Path
+
 from dashboard.core.backends.specs import CommandSpec, EnvironmentVariable
 from dashboard.core.chemistry.engine_adapters import base, output
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
 from engines import xtb as native_xtb
+from engines.core import command_builders
 
 OPERATIONS = (Operation.SINGLE_POINT, Operation.OPTIMIZATION)
 PROTOCOL = native_xtb.PROTOCOL
@@ -18,14 +21,16 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
             "xTB requires one XYZ frame and an energy or optimization operation"
         )
     source = calculation.frames[0].xyz
-    argv = native_xtb.XTBAdapter.get_command(
-        input_file=base.SOURCE_FILE,
+    builder = command_builders.XTBCommandBuilder(
+        input_file=Path(base.SOURCE_FILE),
+        input_name=base.SOURCE_FILE,
         charge=calculation.charge,
         multiplicity=calculation.multiplicity,
         cpus=calculation.cpus,
         optimize=calculation.operation == Operation.OPTIMIZATION,
     )
-    environment = native_xtb.XTBAdapter.get_environment(cpus=calculation.cpus)
+    argv = builder.get_command()
+    environment = builder.get_environment()
     # Bridge into reviewed runtime specs; resolution and parsing stay in the dashboard.
     return base.EngineJobSpec(
         CommandSpec(argv[0], tuple(argv[1:])),

@@ -188,6 +188,7 @@ def test_composition_is_pure(
             image=str(tmp_path / builder.IMAGE),
             workdir=str(tmp_path),
             env=builder.get_environment(),
+            cleanenv=True,
         )
         assert core.apptainer_build_from_builder(
             builder=builder, container_dir=tmp_path, fakeroot=True

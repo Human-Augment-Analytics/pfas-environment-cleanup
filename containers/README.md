@@ -104,3 +104,11 @@ It is not a verified dashboard runtime file. See
 composition and the CP2K comparison notebook. Scientific executable overrides
 are independent of SIF and Apptainer executable overrides. No new image build
 or compute allocation was attempted for this extension.
+
+
+Application integration now consumes the standalone command builders. See the
+[CLI-first workflow and compatibility limits](../docs/cli-first-integration.md).
+High-level container composition uses `--cleanenv` by default. Host modules still
+configure Apptainer/MPI before launch. This is environment filtering, not complete
+reproducibility or filesystem isolation. No image verification status above has
+changed as a result of application integration tests.

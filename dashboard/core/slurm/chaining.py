@@ -68,14 +68,14 @@ def main(*, config: Path, predecessor: str | None = None) -> None:
     from dashboard.core.jobs.tasks import Manager
 
     # sbatch exports the sanitized runtime environment; preserve this job's identity.
-    manager = Manager(load_config(config), {}, recover=False)
+    manager = Manager(load_config(config), {}, recover=False, owns_queue=False)
     try:
         restore_candidates(manager)
         state = manager.chain.recover(predecessor=predecessor)
         if state["error"]:
             raise RuntimeError(state["error"])
     finally:
-        manager.store.db.close()
+        manager.close()
 
 
 def restore_candidates(manager: "Manager") -> None:

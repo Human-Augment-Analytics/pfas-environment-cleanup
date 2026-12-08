@@ -242,7 +242,7 @@ attempt finishes. Preflight rejection occurs before creating an attempt and is
 reported in the browser and server terminal. Run only one dashboard server against a given artifact directory.
 
 ```bash
-uv run --no-default-groups --group web python -m dashboard --dev
+uv run --no-default-groups --group web python -m dashboard serve --dev
 ```
 
 Open the Vite URL (normally http://localhost:5173). Vite proxies `/api` to FastAPI;
@@ -546,3 +546,5 @@ job. The browser's RAM selector controls the process count used for display,
 sorting, and filtering; Slurm mode shows total job estimates. Submitted
 scheduler jobs survive dashboard shutdown and reconnect on restart. See the
 [PACE guide](pace-dashboard.md) for settings, lifecycle behavior, and validation.
+
+CLI-first backend and job workflow: [integration guide](cli-first-integration.md). Backend-only startup does not need frontend assets or Node.

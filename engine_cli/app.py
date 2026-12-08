@@ -48,6 +48,7 @@ def add_command_input(*, parser: argparse.ArgumentParser) -> None:
 
 def add_slurm_resources(*, parser: argparse.ArgumentParser) -> None:
     for name in (
+        "nodes",
         "ntasks",
         "cpus-per-task",
         "mem",
@@ -58,7 +59,7 @@ def add_slurm_resources(*, parser: argparse.ArgumentParser) -> None:
     ):
         parser.add_argument(
             f"--{name}",
-            type=int if name in ("ntasks", "cpus-per-task") else str,
+            type=int if name in ("nodes", "ntasks", "cpus-per-task") else str,
             help="explicit Slurm resource; default: scheduler setting",
         )
 
@@ -92,6 +93,9 @@ def get_parser() -> argparse.ArgumentParser:
                 "--image", required=True, help="explicit image path (never discovered)"
             )
         if function is core.apptainer_command:
+            child.add_argument(
+                "--cleanenv", action="store_true", help="isolate container environment"
+            )
             child.add_argument(
                 "--workdir", required=True, help="host directory to bind to /work"
             )

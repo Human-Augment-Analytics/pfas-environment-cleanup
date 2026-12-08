@@ -166,6 +166,7 @@ def test_retry_keeps_accepted_legs_after_restart(
     manager.store.update(
         legs["complex"]["task_id"], status="running", started=persistence.now()
     )
+    manager.close()
     reopened = Manager(manager.config, manager.candidates)
     try:
         before = workflow_results.status(reopened, token)
@@ -286,6 +287,7 @@ def test_relaxed_binding_advances_from_captured_optimizations(
     with pytest.raises(ValueError, match="finish"):
         workflows.advance(manager, initial["id"], None, [])
     approve_optimizations(manager, initial)
+    manager.close()
     reopened = Manager(manager.config, manager.candidates)
     try:
         approved = workflows.advance(reopened, initial["id"], None, [])
@@ -448,6 +450,7 @@ def test_reviewed_group_receipt_and_atomic_staging(
     receipt = workflow_groups.submit(manager, token)
     assert len(receipt["workflows"]) == len(candidates)
     assert len(manager.store.tasks()) == len(candidates) * len(interaction.LEGS)
+    manager.close()
     restarted = Manager(manager.config, manager.candidates, recover=False)
     try:
         assert workflow_groups.submit(restarted, token) == receipt

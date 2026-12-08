@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 
 from dashboard.core import execution
-from dashboard.core.backends.specs import CommandSpec
+from dashboard.core.backends.specs import CommandSpec, EnvironmentVariable
 from dashboard.core.chemistry import pyscf_kernel
 from dashboard.core.chemistry.engine_adapters import base, output
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
+from engines.core import command_builders
 
 OPERATIONS = (Operation.SINGLE_POINT,)
 PROTOCOL = f"{pyscf_kernel.FUNCTIONAL}/{pyscf_kernel.BASIS}"
@@ -19,9 +20,18 @@ VERSION_PROBE = CommandSpec(
 )
 
 
+def command_builder(
+    calculation: base.Calculation,
+) -> command_builders.PySCFCommandBuilder:
+    """Construct from already archived native inputs; staging stays in the queue."""
+    return command_builders.PySCFCommandBuilder(
+        driver=Path(DRIVER_FILE), inputs=(), cpus=calculation.cpus
+    )
+
+
 def arguments(calculation: base.Calculation) -> tuple[str, ...]:
-    """Run the archived driver in an interpreter isolated from PYTHONPATH."""
-    return "-I", DRIVER_FILE
+    """Use the standalone scientific argv while retaining logical runtime resolution."""
+    return tuple(command_builder(calculation).get_command()[1:])
 
 
 def driver(calculation: base.Calculation) -> str:
@@ -58,7 +68,10 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
         calculation.frames[0].xyz,
         PROTOCOL,
         (base.InputArtifact(DRIVER_FILE, driver(calculation)),),
-        base.thread_environment(calculation.cpus),
+        tuple(
+            EnvironmentVariable(name, value)
+            for name, value in command_builder(calculation).get_environment().items()
+        ),
     )
 
 

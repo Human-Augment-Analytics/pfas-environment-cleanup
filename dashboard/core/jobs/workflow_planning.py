@@ -115,7 +115,9 @@ def request_for(
         target=method.target,
         timeout=method.timeout,
         expected_hash=None,
-        runtime=execution.Runtime.NATIVE,
+        runtime=execution.Runtime.APPTAINER
+        if engines.read_runtime(engine, method.target).image is not None
+        else execution.Runtime.NATIVE,
         memory_gib=method.memory_gib,
         batch_id=None,
         position=None,

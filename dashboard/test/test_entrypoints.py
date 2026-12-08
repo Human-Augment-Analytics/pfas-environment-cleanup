@@ -33,6 +33,8 @@ def test_app_passes_parsed_keywords_to_core(
         for parameter in inspect.signature(core.main).parameters.values()
     )
     expected = vars(app.get_parser().parse_args(arguments))
+    if app_name == "cli":
+        expected.pop("func")
     captured: dict[str, object] = {}
 
     def capture(**keywords: object) -> int:
@@ -41,7 +43,7 @@ def test_app_passes_parsed_keywords_to_core(
 
     monkeypatch.setattr(core, "main", capture)
     monkeypatch.setattr(sys, "argv", [app_name, *arguments])
-    if app_name == "container":
+    if app_name in ("container", "cli"):
         with pytest.raises(SystemExit) as result:
             app.main()
         assert result.value.code == 0

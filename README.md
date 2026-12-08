@@ -732,3 +732,5 @@ The dashboard continues using `engines.xtb.XTBAdapter`. Its reviewed input,
 runtime, provenance, result parsing, monitoring and direct Slurm lifecycle remain
 unchanged. This compatibility interface remains until those consumers can use
 builder instances while preserving those capabilities.
+
+For backend-only use, reviewed CLI jobs, Python interfaces and integration limits, see [CLI-first scientific computing](docs/cli-first-integration.md).

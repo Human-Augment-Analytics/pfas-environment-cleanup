@@ -212,6 +212,7 @@ def test_cancel_batch_restart_and_persisted_pause(manager):
         manager.cancel_task(id)
     assert all(t["status"] == "canceled" for t in manager.store.tasks())
     task = manager.queue("diagram", "502")
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     assert restarted.settings["paused"]
     assert restarted.store.get(task["id"])["status"] == "queued"
@@ -226,6 +227,7 @@ def test_queue_memory_budget_allows_ninety_percent_and_survives_restart(manager)
     assert "14.40 GiB" in str(error.value)
     assert f"{limit} bytes" in str(error.value)
     assert manager.settings["memory_bytes"] == limit
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     assert restarted.settings["memory_bytes"] == limit
     restarted.close()
@@ -235,6 +237,7 @@ def test_queue_default_memory_budget_on_small_hosts(manager, monkeypatch):
     monkeypatch.setattr("dashboard.core.jobs.tasks.memory_ceiling", lambda: 4 * GIB)
     manager.store.db.execute("DELETE FROM settings")
     manager.store.db.commit()
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     assert restarted.settings["memory_bytes"] == 4 * GIB * 9 // 10
     restarted.close()
@@ -289,6 +292,7 @@ def test_cpu_reservation_caps_saved_budget_and_rejects_full_host(manager, monkey
         "dashboard.core.runtimes.cpu.os.sched_getaffinity", lambda _: set(range(8))
     )
     manager.store.set_settings({**manager.settings, "cpus": 8})
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     try:
         assert restarted.settings["cpus"] == 7
@@ -306,6 +310,7 @@ def test_oversized_waiting_job_fails_instead_of_blocking_queue(manager, monkeypa
     task = manager.store.get(batch["task_ids"][0])
     manager.store.update(task["id"], resources={**task["resources"], "cpus": 2})
     monkeypatch.setattr("dashboard.core.jobs.tasks.compute_cpus", lambda: [1])
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     try:
         restarted.start()
@@ -323,6 +328,7 @@ def test_api_cancel_running_batch(manager, monkeypatch, tmp_path):
         f"#!{sys.executable}\nimport time\nprint('started', flush=True)\ntime.sleep(30)\n"
     )
     executable.chmod(0o755)
+    manager.close()
     app = create_app(manager.config)
     runner = app.state.manager
     runner.config.python = str(executable)
@@ -354,6 +360,7 @@ def test_api_cancel_running_batch(manager, monkeypatch, tmp_path):
 
 
 def test_api_clear_queue_preserves_running_jobs_and_history(manager, monkeypatch):
+    manager.close()
     app = create_app(manager.config)
     runner = app.state.manager
     monkeypatch.setattr(runner, "start", lambda: None)
@@ -382,12 +389,14 @@ def test_api_clear_queue_preserves_running_jobs_and_history(manager, monkeypatch
             ).status_code
             == 403
         )
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     assert restarted.store.get(standalone["id"])["status"] == "canceled"
     restarted.close()
 
 
 def test_api_batch_queue_and_origins(manager, monkeypatch):
+    manager.close()
     app = create_app(manager.config)
     monkeypatch.setattr(app.state.manager, "start", lambda: None)
     with TestClient(app) as client:
@@ -438,6 +447,7 @@ def test_recover_partial_batch_acceptance(manager):
     manager.store.put_batch(
         {**batch, "entries": [], "task_ids": [], "candidates": ["500", "501", "502"]}
     )
+    manager.close()
     recovered = Manager(manager.config, manager.candidates)
     batch = recovered.store.batch(batch["id"])
     assert batch is not None
@@ -650,6 +660,7 @@ def test_bulk_ram_completed_matching_and_retry(manager):
 def test_api_bulk_ram_preview_submission_cancel_and_retry(manager, monkeypatch):
     manager.config.pw = sys.executable
     source = prepare_qe(manager, "500")
+    manager.close()
     app = create_app(manager.config)
     monkeypatch.setattr(app.state.manager, "start", lambda: None)
     with TestClient(app) as client:
@@ -741,6 +752,7 @@ def test_api_bulk_ram_rerun_checkbox(manager, monkeypatch):
             "total": None,
         },
     )
+    manager.close()
     app = create_app(manager.config)
     monkeypatch.setattr(app.state.manager, "start", lambda: None)
     with TestClient(app) as client:

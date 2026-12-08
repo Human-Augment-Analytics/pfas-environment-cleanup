@@ -45,10 +45,10 @@ Configuration is held directly in frozen, keyword-only dataclasses:
 
 | Arguments | Fields and defaults |
 | --- | --- |
-| `ApptainerArgs` | `image: Path`, `binds: tuple[str, ...] = ()`, `executable = "apptainer"` |
+| `ApptainerArgs` | `image: Path`, `binds: tuple[str, ...] = ()`, `executable = "apptainer"`, `cleanenv = True` |
 | `ModuleArgs` | `modules: tuple[str, ...]`, `init_script: Path \| None = None`, `purge = True` |
 | `SrunArgs` | `ntasks = None`, `cpus_per_task = None`, `mpi = None`, `exact = True` |
-| `SbatchArgs` | `ntasks = 1`, `cpus_per_task = 1`, `mem/time/partition/account/qos = None` |
+| `SbatchArgs` | `nodes = 1`, `ntasks = 1`, `cpus_per_task = 1`, `mem/time/partition/account/qos = None` |
 
 No native configuration object is needed. Working directory and environment
 are shared top-level arguments. Dataclasses hold configuration only; constructors
@@ -61,7 +61,7 @@ management, allocation probing or automatic thread/rank conversion is performed.
 - `native_command(argv, workdir=None, env=None)` uses `env --` for explicit
   assignments and a small positional-argument shell to change directory. Without
   workdir or environment changes it returns a copy of argv.
-- `apptainer_command(argv, image, workdir, env=None, binds=(), executable="apptainer")`
+- `apptainer_command(argv, image, workdir, env=None, binds=(), executable="apptainer", cleanenv=False)`
   binds the host workdir to `/work` and sets the container working directory.
 - `load_modules_command(argv, modules, init_script=None, purge=True)` initializes
   optional site shell code, checks `module`, purges, loads, and execs in the same
@@ -69,7 +69,7 @@ management, allocation probing or automatic thread/rank conversion is performed.
   An empty module list with no initialization and no purge needs no wrapper.
 - `srun_command(argv, ntasks=None, cpus_per_task=None, mpi=None, exact=True)`
   launches a step in an existing allocation.
-- `sbatch_command(argv, ntasks=None, cpus_per_task=None, mem=None, time=None,
+- `sbatch_command(argv, nodes=None, ntasks=None, cpus_per_task=None, mem=None, time=None,
   partition=None, account=None, qos=None)` constructs `sbatch --wrap`. Low-level
   omitted resources retain scheduler defaults, preserving the old interface.
 - `apptainer_build(image, definition, fakeroot=False, executable="apptainer")`
@@ -120,12 +120,14 @@ availability and version commands. Defaults remain container compatible, includi
 ORCA `/opt/orca/orca`. Use an installation-specific absolute driver path for native
 ORCA. `cpus` sets the existing thread environment; it does not rewrite native decks.
 
-CREST additionally accepts `xtb_executable`. CENSO accepts `xtb_executable` and
+CREST resolves xTB through PATH. The compatibility `xtb_executable` field only
+accepts its default `xtb`; nondefault probe overrides now raise a clear error
+because they cannot select the executable CREST launches. CENSO accepts `xtb_executable` and
 `orca_executable` for required-executable probes. Its supplied `censo.ini` controls
 actual dependency launching: when overriding dependency paths, staging validates
 matching `[paths] xtb`/`orca` entries. Default configs remain untouched for
 compatibility. Do not reuse container-specific paths in native configs. Prepared
-decks/drivers must reference staged basenames or `/work` paths and preparation
+decks/drivers should reference relative staged filenames and preparation
 requires an empty directory; it never overwrites results or rewrites scientific
 settings. The seven builders remain together, without inheritance or registries.
 
@@ -190,15 +192,15 @@ environment filtering hides it. Rank variables are observations from Slurm, not
 proof of an MPI engine's rank participation. MPI identity remains unknown unless
 probed explicitly in the relevant environment.
 
-The [notebook](../engines/sketch/example.ipynb) saves a default local Python-process
-snapshot and stages an optional compute-side CP2K observer that runs a bounded
-version probe before replacing itself with CP2K. Requested modules and final
-submission argv belong under intended/planned data. Separate submission-side plans
-from compute-node observations. An argv records a plan, not evidence of success.
-The observer needs Python in that environment. Temporary notebook directories are
-removed at the end; use persistent shared paths and validated inputs for real jobs.
+The [notebook](../engines/sketch/example.ipynb) demonstrates construction and a
+snapshot of its own Python process. Scientific commands are never executed or
+submitted by its cells; there is no calculation execution flag. Temporary example
+directories are deleted on completion. Real asynchronous submission requires
+valid scientific inputs in persistent shared directories that outlive the jobs.
+The application now stages a shell-only molecular observer; see the
+[integration report](cli-first-integration.md).
 
-## Structure and complexity review
+## Earlier standalone implementation review
 
 `engine_cli/core.py` holds pure configuration/composition and its existing bounded
 probe consumer. `engine_cli/app.py` remains the CLI adapter. `engine_cli/metadata.py`
@@ -209,8 +211,7 @@ in one module. No dependency on scientific engine implementations enters engine_
 Compatibility aliases and builder conveniences retain existing callers. Removing
 these is a possible later simplification after callers migrate; no duplicate
 implementation is retained. Splitting the command/probe module further would add
-navigation without a current consumer benefit. Dashboard integration remains a
-separate review after evaluating this API and notebook.
+navigation without a current consumer benefit. Dashboard integration is described in [the first-pass report](cli-first-integration.md).
 
 Physical implementation line counts (including comments and blank lines):
 
@@ -230,7 +231,7 @@ cases, including real shell fixtures and executing every default notebook cell.
 The optional staged observer is tested with a fake CP2K executable; scientific
 software and HPC services are not required.
 
-Final validation on December 8, 2026:
+Validation of the earlier standalone-only revision (before application integration):
 
 - `.venv/bin/pytest -q -m 'not slow'`: **433 passed, 8 deselected**, 61.60 s,
   outside the sandbox after the sandboxed dashboard API tests stalled.
@@ -242,3 +243,19 @@ Final validation on December 8, 2026:
 Warnings were seven intentional missing-image diagnostics and an existing
 Starlette/httpx deprecation warning. No real engine, SIF, module stack or Slurm
 execution was verified. No compute allocations or image builds were attempted.
+
+## Isolation and compatibility defaults
+
+High-level `ApptainerArgs` and builder conveniences use `--cleanenv` by default;
+set `cleanenv=False` explicitly to override. The low-level `apptainer_command`
+and its CLI retain the previous inherited-environment default, with an opt-in
+`--cleanenv` CLI flag. Host modules run before Apptainer; the image receives
+explicit scientific environment settings. Environment filtering does not imply
+filesystem isolation, immutable native software, or complete reproducibility.
+
+High-level `SbatchArgs.nodes` defaults to one. Low-level `sbatch_command(nodes=None)`
+retains scheduler defaults. `--nodes` is also available in the low-level CLI.
+This is a resource-construction capability, not validation of multi-node science.
+`SrunArgs` additionally supports an explicit executable and CPU binding for the
+existing verified native QE step. The default standalone `ModuleArgs.purge=True`
+is unchanged; existing verified application module stacks use `purge=False`.

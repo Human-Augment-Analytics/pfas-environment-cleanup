@@ -21,6 +21,7 @@ from dashboard.core.chemistry.engine_models import (
     Engine,
 )
 from dashboard.core.runtimes import configured
+from engine_cli import metadata
 
 CENSO = censo
 CREST = crest
@@ -143,7 +144,8 @@ def resolve_job(
     """Stage support files and project the reviewed command into the task schema."""
     files = {artifact.path: artifact.content for artifact in spec.artifacts}
     files.update(runtime.stage_files())
-    command = list(runtime.resolve(spec.command, spec.environment).argv())
+    files[metadata.OBSERVATION_SCRIPT_FILE] = metadata.OBSERVATION_SCRIPT
+    command = list(runtime.resolve(spec.command, spec.environment, observe=True).argv())
     hashes = {name: checksum(value) for name, value in files.items()}
     chemistry = describe_protocol(
         request, runtime.version, spec.protocol, command, spec.input_text, hashes

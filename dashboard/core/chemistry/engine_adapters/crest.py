@@ -1,32 +1,40 @@
 """Prepare GFN2-xTB conformer searches using the native CREST CLI."""
 
+from pathlib import Path
 from types import MappingProxyType
 
-from dashboard.core.backends.specs import CommandSpec
+from dashboard.core.backends.specs import CommandSpec, EnvironmentVariable
 from dashboard.core.chemistry.engine_adapters import base, output, xtb
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
+from engines.core import command_builders
 
 OPERATIONS = (Operation.ENSEMBLE_SEARCH,)
 QUICK_PROTOCOL = xtb.QUICK_PROTOCOL
 QUICK_SETTINGS = MappingProxyType(
     {"model": xtb.PROTOCOL, "solvent": "GBSA water", "mdlen_ps": 1}
 )
-QUICK_ARGUMENTS = ("--gbsa", "water", "-quick", "-mdlen", "1.0")
+QUICK_ARGUMENTS = command_builders.CRESTCommandBuilder.QUICK_ARGUMENTS
 QUICK_EVIDENCE_KEY = "bounded_search_smoke_evidence"
 VERSION_PROBE = CommandSpec(Engine.CREST, ("--version",))
 
 
-def arguments(calculation: base.Calculation) -> tuple[str, ...]:
-    """Apply the bounded search flags only for the bounded workflow."""
-    quick = QUICK_ARGUMENTS if calculation.crest_quick else ()
-    return (
-        base.SOURCE_FILE,
-        "--gfn2",
-        "-T",
-        str(calculation.cpus),
-        *quick,
-        *base.charge_spin_arguments(calculation, "--chrg", "--uhf"),
+def command_builder(
+    calculation: base.Calculation,
+) -> command_builders.CRESTCommandBuilder:
+    """Construct from already archived native inputs; staging stays in the queue."""
+    return command_builders.CRESTCommandBuilder(
+        input_file=Path(base.SOURCE_FILE),
+        input_name=base.SOURCE_FILE,
+        charge=calculation.charge,
+        multiplicity=calculation.multiplicity,
+        cpus=calculation.cpus,
+        quick=calculation.crest_quick,
     )
+
+
+def arguments(calculation: base.Calculation) -> tuple[str, ...]:
+    """Use the standalone scientific argv while retaining logical runtime resolution."""
+    return tuple(command_builder(calculation).get_command()[1:])
 
 
 def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
@@ -38,7 +46,10 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
         source,
         QUICK_PROTOCOL if calculation.crest_quick else xtb.PROTOCOL,
         (base.InputArtifact(base.SOURCE_FILE, source),),
-        base.thread_environment(calculation.cpus),
+        tuple(
+            EnvironmentVariable(name, value)
+            for name, value in command_builder(calculation).get_environment().items()
+        ),
     )
 
 

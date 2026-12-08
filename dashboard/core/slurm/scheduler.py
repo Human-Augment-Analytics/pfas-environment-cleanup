@@ -16,9 +16,10 @@ from dashboard.core import execution, models
 from dashboard.core.backends import slurm as slurm_backend
 from dashboard.core.chemistry import engine_results, engines
 from dashboard.core.chemistry.results import read_calculation_result
-from dashboard.core.jobs import measurements
+from dashboard.core.jobs import measurements, reproducibility
 from dashboard.core.jobs.persistence import now
 from dashboard.core.slurm.export import write_direct_job
+from engine_cli import metadata
 
 if TYPE_CHECKING:
     from dashboard.core.jobs.tasks import Manager
@@ -462,7 +463,12 @@ class Scheduler:
         directory = manager.config.artifacts / task["id"]
         result = read_result(task, directory, record["state"])
         artifacts = dict(task["artifacts"])
-        names = RESULT_ARTIFACTS
+        observed = reproducibility.execution_observation(directory=directory)
+        if observed is not None:
+            metadata.save_metadata(
+                path=directory / metadata.OBSERVATION_JSON_FILE, metadata=observed
+            )
+        names = RESULT_ARTIFACTS + (metadata.OBSERVATION_JSON_FILE,)
         if "chemistry" in task:
             names += (
                 *engines.INPUT_SIDECARS,

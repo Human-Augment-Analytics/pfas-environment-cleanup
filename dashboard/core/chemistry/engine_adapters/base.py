@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 
-from dashboard.core import execution
 from dashboard.core.backends.specs import (
     CommandSpec,
     EnvironmentVariable,
@@ -10,6 +9,7 @@ from dashboard.core.backends.specs import (
 )
 from dashboard.core.chemistry import xyz
 from dashboard.core.chemistry.engine_models import ChemistryRequest, Operation
+from engines import xtb
 
 SOURCE_FILE = "geometry.xyz"
 SINGLE_CPU = 1
@@ -68,19 +68,8 @@ class EngineJobSpec:
 def thread_environment(threads: int) -> tuple[EnvironmentVariable, ...]:
     """Cap thread pools consistently across native and container runtimes."""
     return tuple(
-        EnvironmentVariable(name, str(threads)) for name in execution.THREAD_ENV_VARS
-    )
-
-
-def charge_spin_arguments(
-    calculation: Calculation, charge_flag: str, spin_flag: str
-) -> tuple[str, ...]:
-    """Render charge and the number of unpaired electrons."""
-    return (
-        charge_flag,
-        str(calculation.charge),
-        spin_flag,
-        str(calculation.multiplicity - 1),
+        EnvironmentVariable(name, value)
+        for name, value in xtb.XTBAdapter.get_environment(cpus=threads).items()
     )
 
 

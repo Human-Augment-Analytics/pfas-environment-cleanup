@@ -4,7 +4,16 @@ The dashboard is a browser interface to the existing chemistry pipeline and to
 Slurm. It should not introduce a second chemistry workflow or require a Python
 workflow engine on a compute node just to start `pw.x`.
 
-## What changed
+## Current CLI-first integration
+
+The application backend is independently usable from Python and the terminal.
+React and the CLI share the existing HTTP API and one queue owner. See the
+[implementation assessment, interfaces, workflows and limits](cli-first-integration.md).
+Backend-only `python -m dashboard serve` no longer installs or builds frontend assets.
+All seven adapters consume standalone scientific builders; runtime composition
+reuses `engine_cli` while retaining the lifecycle features described below.
+
+## Earlier direct-Slurm integration
 
 New Slurm submissions now write an ordinary batch script that starts the
 calculation directly:

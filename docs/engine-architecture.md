@@ -119,14 +119,13 @@ bitwise repeatability for a stochastic search.
 
 All seven engines have independently usable immutable command builders in
 `engines.core.command_builders`; see [standalone architecture](standalone-engines.md).
-The dashboard xTB adapter still consumes `engines.xtb.XTBAdapter`, the same pure
-GFN2 command implementation used by the xTB builder. The dashboard bridge keeps
-reviewed artifacts, runtime resolution, provenance, parsing, monitoring and
-scheduling. Other dashboard adapters remain intact; their scientific input
-generation and output acceptance are outside this standalone iteration.
+All seven dashboard adapters now obtain scientific argv from those builders.
+The adapters retain input generation, scientific restrictions, runtime dependency
+declarations and output acceptance. Existing archive staging is reused; builders
+are not asked to copy files a second time. Historical filenames are passed using
+`input_name`. See the [integration assessment and public interfaces](cli-first-integration.md).
 
 The standalone `engines` CLI has been removed. `engine_cli` retains its existing
 CLI and low-level constructors. Its structural EngineCommandBuilder protocol does not import
 engines. `build_command` composes native/container setup, srun, modules and sbatch
-using independent low-level constructors. Metadata demonstration remains separate
-from the dashboard database.
+using independent low-level constructors. Metadata utilities also support archived molecular execution observations; compute jobs never access the application database.

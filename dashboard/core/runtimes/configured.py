@@ -1,7 +1,6 @@
 """Resolve operator-configured programs and stage their declared dependencies."""
 
 import os
-import shlex
 import shutil
 import tomllib
 from configparser import ConfigParser
@@ -15,6 +14,8 @@ from dashboard.core.backends.specs import (
     FileDependency,
 )
 from dashboard.core.runtimes import apptainer
+from engine_cli import core as commands
+from engine_cli import metadata
 
 RUNTIME_CONFIG_ENV = "PFAS_ENGINE_RUNTIMES"
 MODULE_INIT_KEY = "module_init"
@@ -53,10 +54,23 @@ class Runtime:
     image: apptainer.Image | None = None
 
     def resolve(
-        self, command: CommandSpec, environment: tuple[EnvironmentVariable, ...]
+        self,
+        command: CommandSpec,
+        environment: tuple[EnvironmentVariable, ...],
+        *,
+        observe: bool = False,
     ) -> CommandSpec:
         """Resolve the executable and render optional environment module setup."""
         program = CommandSpec(str(self.executable), command.arguments)
+        if observe:
+            program = CommandSpec(
+                "bash",
+                (
+                    metadata.OBSERVATION_SCRIPT_FILE,
+                    metadata.OBSERVATION_FILE,
+                    *program.argv(),
+                ),
+            )
         return self.launch(program, environment)
 
     def availability_probe(self) -> CommandSpec:
@@ -72,12 +86,10 @@ class Runtime:
         if self.image is not None:
             resolved = self.image.resolve(program, environment)
         else:
-            assignments = tuple(f"{item.name}={item.value}" for item in environment)
-            resolved = (
-                CommandSpec("env", (*assignments, *program.argv()))
-                if assignments
-                else program
+            argv = commands.native_command(
+                argv=program.argv(), env={item.name: item.value for item in environment}
             )
+            resolved = CommandSpec(argv[0], tuple(argv[1:]))
         return with_modules(resolved, self.module_init, self.modules)
 
     def describe(self) -> dict[str, object]:
@@ -242,11 +254,10 @@ def with_modules(
     """Use the same host module stack as the verified runtime launch."""
     if initialization is None:
         return command
-    initialize = shlex.join(("source", str(initialization)))
-    load = shlex.join(("module", "load", *modules))
-    return CommandSpec(
-        "bash", ("-c", f"{initialize} && {load} && exec {shlex.join(command.argv())}")
+    argv = commands.load_modules_command(
+        argv=command.argv(), modules=modules, init_script=initialization, purge=False
     )
+    return CommandSpec(argv[0], tuple(argv[1:]))
 
 
 def configured_image(entry: dict[str, object]) -> apptainer.Image | None:

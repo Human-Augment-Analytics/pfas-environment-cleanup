@@ -3,7 +3,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
-from typing import cast
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
@@ -23,10 +22,10 @@ from dashboard.core.chemistry import (
     optimization,
     starting_pose,
 )
-from dashboard.core.chemistry.engine_models import Engine, Operation
 from dashboard.core.config import Config
 from dashboard.core.jobs import (
     continuation,
+    operations,
     read_models,
     workflow_groups,
     workflow_models,
@@ -34,32 +33,8 @@ from dashboard.core.jobs import (
     workflows,
 )
 from dashboard.core.jobs.processes import tail
+from dashboard.core.jobs.requests import Action
 from dashboard.core.jobs.tasks import Manager
-
-
-class MolecularAction(BaseModel):
-    engine: Engine
-    operation: Operation
-    xyz: str
-    charge: StrictInt
-    multiplicity: StrictInt
-
-
-class Action(BaseModel):
-    chemistry: MolecularAction | None = None
-    kind: str
-    candidate: str
-    system: str = "candidate"
-    processes: StrictInt = 1
-    target: str = "local"
-    timeout: float | None = None
-    expected_hash: str | None = None
-    input_id: str | None = None
-    preview_id: str | None = None
-    expected_pseudos: dict[str, str] | None = None
-    runtime: str = "native"
-    memory_gib: float = 4
-    scheduler: models.SchedulerSettings | None = None
 
 
 class BatchAction(BaseModel):
@@ -148,27 +123,8 @@ def data(request: Request) -> dict:
 
 
 def preview(action: Action, request: Request) -> dict:
-    manager = manager_for(request)
-    if action.kind == execution.TaskKind.CHEMISTRY:
-        request_data = cast(
-            models.TaskRequest,
-            action.model_dump()
-            | {"batch_id": None, "position": None, "checked_preflight": False},
-        )
-        return checked(lambda: manager.preview_molecular_action(request_data))
     return checked(
-        lambda: manager.preview(
-            action.candidate,
-            action.system,
-            action.processes,
-            action.target,
-            action.runtime,
-            action.input_id,
-            action.kind,
-            scheduler=action.scheduler,
-            memory_gib=action.memory_gib,
-            timeout=action.timeout,
-        )
+        lambda: operations.preview_job(manager=manager_for(request), action=action)
     )
 
 
@@ -589,7 +545,46 @@ def task_detail(id: str, request: Request) -> Response:
     return conditional(request, task)
 
 
+def job_review(action: Action, request: Request) -> dict:
+    manager = manager_for(request)
+    report = checked(lambda: operations.preview_job(manager=manager, action=action))
+    return {
+        "request": operations.reviewed_request(action=action, preview=report),
+        "preview": report,
+    }
+
+
+def job_submit(action: Action, request: Request) -> dict:
+    return checked(
+        lambda: operations.submit_job(manager=manager_for(request), action=action)
+    )
+
+
+def job_recipe(id: str, request: Request) -> operations.Recipe:
+    return checked(
+        lambda: operations.get_recipe(manager=manager_for(request), job_id=id)
+    )
+
+
+def job_results(id: str, request: Request) -> dict:
+    return checked(
+        lambda: operations.get_results(manager=manager_for(request), job_id=id)
+    )
+
+
+def job_retry_preview(id: str, request: Request) -> dict:
+    action = checked(
+        lambda: operations.retry_request(manager=manager_for(request), job_id=id)
+    )
+    return job_review(action, request)
+
+
 ROUTES = (
+    ("POST", "/api/jobs/preview", job_review),
+    ("POST", "/api/jobs/submit", job_submit),
+    ("GET", "/api/tasks/{id}/recipe", job_recipe),
+    ("GET", "/api/tasks/{id}/results", job_results),
+    ("GET", "/api/tasks/{id}/retry-preview", job_retry_preview),
     ("GET", "/api/overview", overview),
     ("POST", "/api/simulations/starting-pose", prepare_starting_pose),
     ("GET", "/api/candidates", candidate_index),

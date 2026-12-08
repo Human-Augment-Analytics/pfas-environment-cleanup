@@ -26,7 +26,12 @@ from dashboard.core.chemistry.inputs import discover
 from dashboard.core.chemistry.preparation import digest
 from dashboard.core.chemistry.results import read_calculation_result, write_entrypoint
 from dashboard.core.config import Config
-from dashboard.core.jobs import measurements, reproducibility, workflow_models
+from dashboard.core.jobs import (
+    measurements,
+    ownership,
+    reproducibility,
+    workflow_models,
+)
 from dashboard.core.jobs.batches import Batches, validate_positive
 from dashboard.core.jobs.persistence import Store, now
 from dashboard.core.runtimes import apptainer, mpi
@@ -35,6 +40,7 @@ from dashboard.core.runtimes.local import Runtimes, memory_ceiling
 from dashboard.core.slurm.chaining import Chain
 from dashboard.core.slurm.scheduler import Scheduler
 from dashboard.core.slurm.scheduler import settings as scheduler_settings
+from engine_cli import metadata
 
 QUEUE_FIELDS = (
     "id",
@@ -84,17 +90,33 @@ class Manager:
         candidates: dict[str, models.CandidateRecord],
         *,
         recover: bool = True,
+        owns_queue: bool = True,
     ) -> None:
         self.config, self.candidates = config, candidates
         self.scheduler_enabled = config.scheduler_enabled
         config.artifacts.mkdir(parents=True, exist_ok=True)
+        if not owns_queue and recover:
+            raise ValueError("One-shot scheduler access must not recover local jobs")
+        self._closed = False
+        self._owner = (
+            ownership.acquire(directory=config.artifacts) if owns_queue else None
+        )
+        try:
+            self.initialize_services(recover=recover)
+        except BaseException:
+            if self._owner is not None:
+                self._owner.close()
+            raise
+
+    def initialize_services(self, *, recover: bool) -> None:
+        """Initialize state only after this process has claimed its permitted access."""
         self.store = Store(
-            config.artifacts / configuration.TASK_DATABASE_FILE, recover=recover
+            self.config.artifacts / configuration.TASK_DATABASE_FILE, recover=recover
         )
         self.chem_env = self.chemistry_environment()
         # Initialize shared synchronization before adapters and their threads.
         self.initialize_state()
-        self.runtimes = Runtimes(config)
+        self.runtimes = Runtimes(self.config)
         self.batches, self.scheduler = Batches(self), Scheduler(self)
         self.chain = Chain(self)
         self.settings = self.restore_settings()
@@ -136,11 +158,19 @@ class Manager:
         return settings
 
     def start(self) -> None:
+        if self._closed or self._owner is None:
+            raise ValueError("Only an active queue owner may start workers")
         self.thread.start()
         if self.scheduler_enabled:
             self.scheduler_thread.start()
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._owner is None:
+            self.store.db.close()
+            return
         with self.guard:
             self.stop.set()
             for _, cancel, _ in self.running.values():
@@ -158,6 +188,8 @@ class Manager:
                     ended=now(),
                     error="Server stopped; retry explicitly",
                 )
+
+        self._owner.close()
 
     def executable(self, name: str) -> str:
         path = shutil.which(name)
@@ -324,12 +356,9 @@ class Manager:
 
         job = engines.prepare(chemistry, request["target"], request["processes"])
         installation = job.chemistry["runtime_installation"]
-        if (
-            request["runtime"] == execution.Runtime.APPTAINER
-            and installation["kind"] != execution.Runtime.APPTAINER
-        ):
+        if request["runtime"] != installation["kind"]:
             raise ValueError(
-                "No Apptainer installation is configured for this engine and target"
+                f"Selected {request['runtime']} but this engine's configured environment is {installation['kind']}; select that environment or change PFAS_ENGINE_RUNTIMES"
             )
         resources = self.resources(
             execution.Runtime.NATIVE,
@@ -775,6 +804,7 @@ class Manager:
         identity: str | None,
     ) -> dict:
         task: dict = {key: request[key] for key in execution.PERSISTED_REQUEST_FIELDS}
+        task["reviewed_request"] = dict(request)
         candidate = self.candidates[request["candidate"]]
         # This is the persisted record's schema; no I/O occurs while assembling it.
         task.update(
@@ -1277,6 +1307,11 @@ class Manager:
 
     def finish_attempt(self, task_id: str, directory: Path) -> None:
         artifacts = {}
+        observed = reproducibility.execution_observation(directory=directory)
+        if observed is not None:
+            metadata.save_metadata(
+                path=directory / metadata.OBSERVATION_JSON_FILE, metadata=observed
+            )
         names = execution.LOCAL_ARTIFACT_FILES + reproducibility.ARCHIVE_FILES
         if "chemistry" in self.store.get(task_id):
             names += engines.INPUT_SIDECARS + engine_results.OUTPUT_FILES

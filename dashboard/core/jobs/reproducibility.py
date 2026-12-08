@@ -1,39 +1,25 @@
 """Archive the reviewed calculation recipe and preparation provenance."""
 
 import json
+import re
 import shlex
-import subprocess
 from pathlib import Path
 
 from dashboard.core import config, execution, models
 from dashboard.core.backends import slurm
 from dashboard.core.backends.specs import CommandSpec, EnvironmentVariable, RunnableJob
 from dashboard.core.runtimes import apptainer
+from engine_cli import metadata
 
 MANIFEST_FILE = "calculation.json"
 REPLAY_FILE = "replay.sh"
-ARCHIVE_FILES = (MANIFEST_FILE, REPLAY_FILE, execution.SNAPSHOT_CHECKSUMS_FILE)
-
-
-def repository_state() -> dict[str, str | bool | None]:
-    """Identify the checkout used for preparation when Git metadata is available."""
-    try:
-        revision = git_output("rev-parse", "HEAD")
-        changes = git_output("status", "--porcelain")
-    except (OSError, subprocess.SubprocessError):
-        return {"revision": None, "dirty": None}
-    return {"revision": revision.strip(), "dirty": bool(changes.strip())}
-
-
-def git_output(*arguments: str) -> str:
-    """Read Git metadata without modifying the checkout."""
-    return subprocess.run(
-        ["git", "-C", str(config.ROOT), *arguments],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=execution.SLURM_COMMAND_TIMEOUT,
-    ).stdout
+ARCHIVE_FILES = (
+    MANIFEST_FILE,
+    REPLAY_FILE,
+    execution.SNAPSHOT_CHECKSUMS_FILE,
+    metadata.OBSERVATION_SCRIPT_FILE,
+    metadata.OBSERVATION_JSON_FILE,
+)
 
 
 def hashes(task: models.TaskRecord | dict) -> dict[str, str]:
@@ -99,9 +85,7 @@ def archive(
         script = replay(launch, needs_scratch="chemistry" not in task)
         (directory / REPLAY_FILE).write_text(script)
     write_manifest(task, directory, inputs, launch, image)
-    return (
-        ARCHIVE_FILES if launch else (MANIFEST_FILE, execution.SNAPSHOT_CHECKSUMS_FILE)
-    )
+    return tuple(name for name in ARCHIVE_FILES if (directory / name).is_file())
 
 
 def write_manifest(
@@ -113,7 +97,8 @@ def write_manifest(
 ) -> None:
     """Record reviewed inputs and the software needed to reproduce the science."""
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "software_environment": software_environment(task=task, launch=launch),
         "input_sha256": inputs,
         "chemistry": task.get("chemistry"),
         "argv": task["command"],
@@ -122,6 +107,46 @@ def write_manifest(
         "image_sha256": task.get("image_hash"),
         "resources": task["resources"],
         "scheduler_settings": task.get("scheduler_settings"),
-        "preparation_repository": repository_state(),
+        "preparation_repository": metadata.repository_state(repository=config.ROOT),
     }
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def software_environment(*, task: dict, launch: list[str] | None) -> dict:
+    """Submission observations cannot establish a future compute environment."""
+    chemistry = task.get("chemistry", {})
+    native = chemistry.get("native_argv", task["command"])
+    snapshot = metadata.collect_metadata(
+        engine=chemistry.get("engine", "qe"),
+        native_argv=native,
+        execution_argv=launch or task["command"],
+    )
+    return {
+        "planned": snapshot["planned"]
+        | {
+            "runtime": chemistry.get("runtime_installation"),
+            "thread_environment": chemistry.get("environment"),
+            "resources": task["resources"],
+            "scheduler": task.get("scheduler_settings"),
+            "nodes": 1,
+        },
+        "submission_host_observation": snapshot["observed"],
+        "execution_observation": None,
+    }
+
+
+def execution_observation(*, directory: Path) -> dict | None:
+    """Decode launch observations and derive ORCA's version only from real output."""
+    observed = metadata.read_observations(directory=directory)
+    if observed is None:
+        return None
+    stdout = directory / execution.STDOUT_LOG_FILE
+    if stdout.is_file():
+        match = re.search(
+            r"Program Version\s+(\d+\.\d+(?:\.\d+)?)",
+            stdout.read_text(errors="replace"),
+        )
+        if match:
+            observed["version"] = match.group(1)
+            observed["version_source"] = execution.STDOUT_LOG_FILE
+    return observed

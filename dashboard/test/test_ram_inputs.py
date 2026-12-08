@@ -314,6 +314,7 @@ def test_estimate_outcomes(
 
 def test_api_versions(manager):
     source(manager)
+    manager.close()
     app = create_app(manager.config)
     client = TestClient(app)
     identifier = client.get("/api/data").json()["input_versions"][0]["input_id"]

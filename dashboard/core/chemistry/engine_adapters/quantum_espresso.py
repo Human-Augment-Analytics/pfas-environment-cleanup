@@ -1,8 +1,11 @@
 """Prepare reviewed periodic decks and interpret pw.x scientific evidence."""
 
+from pathlib import Path
+
 from dashboard.core import execution, models
 from dashboard.core.backends.specs import CommandSpec
 from dashboard.core.chemistry import inputs, preparation, qe_output
+from engines.core import command_builders
 
 EXECUTABLE = "pw.x"
 OPERATIONS = (execution.TaskKind.QE, execution.TaskKind.ESTIMATE_RAM)
@@ -11,7 +14,11 @@ VERSION_PROBE = CommandSpec(EXECUTABLE, ("-version",))
 
 def command() -> CommandSpec:
     """Use the same native deck argument for direct, local and exported jobs."""
-    return CommandSpec(EXECUTABLE, ("-in", execution.INPUT_FILE))
+    builder = command_builders.QuantumESPRESSOCommandBuilder(
+        input_file=Path(execution.INPUT_FILE), pseudopotentials=()
+    )
+    argv = builder.get_command()
+    return CommandSpec(argv[0], tuple(argv[1:]))
 
 
 def prepare_deck(text: str, *, dry_run: bool) -> str:

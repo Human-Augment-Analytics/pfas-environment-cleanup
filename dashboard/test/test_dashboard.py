@@ -111,6 +111,7 @@ def test_queue_failures_retries_restart(manager):
     assert retry["id"] != first["id"]
     manager.close()
     manager.store.update(retry["id"], status="queued")
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     assert restarted.store.get(retry["id"])["status"] == "queued"
 
@@ -312,6 +313,7 @@ def test_evidence(text, calc, confirmed):
 
 @pytest.mark.timeout(5)
 def test_api_readonly_bulk_and_origins(manager, monkeypatch):
+    manager.close()
     app = create_app(manager.config)
     with TestClient(app) as client:
         assert len(client.get("/api/data").json()["candidates"]) == 1000
@@ -578,6 +580,7 @@ def test_restart_runs_captured_ram_input(manager, monkeypatch):
     manager.close()
     source.unlink()
     (manager.config.pseudos / "H.UPF").unlink()
+    manager.close()
     restarted = Manager(manager.config, manager.candidates)
     assert restarted.store.get(task["id"]) == task
 

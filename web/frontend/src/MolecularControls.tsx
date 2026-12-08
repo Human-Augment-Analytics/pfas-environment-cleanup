@@ -27,6 +27,7 @@ export function MolecularControls({
   action: (path: string, body?: Action) => Promise<void>;
 }) {
   const [target, setTarget] = useState("local");
+  const [runtime, setRuntime] = useState("native");
   const [engineChoice, setEngine] = useState("");
   const [operationChoice, setOperation] = useState("");
   const [xyz, setXyz] = useState("");
@@ -63,6 +64,7 @@ export function MolecularControls({
     kind: execution.MOLECULAR_TASK,
     candidate,
     target,
+    runtime,
     processes: Number(cpus),
     memory_gib: Number(memory),
     chemistry: {
@@ -195,6 +197,20 @@ export function MolecularControls({
           </label>
           <div className="controls">
             <label>
+              Software environment
+              <select
+                value={runtime}
+                onChange={(event) => setRuntime(event.target.value)}
+              >
+                <option value="native">
+                  Native installation / configured modules
+                </option>
+                <option value="apptainer">
+                  Apptainer / optional host modules
+                </option>
+              </select>
+            </label>
+            <label>
               Charge{" "}
               <input
                 type="number"
@@ -212,7 +228,7 @@ export function MolecularControls({
               />
             </label>
             <label>
-              CPUs{" "}
+              CPU budget (threads / engine workers){" "}
               <input
                 type="number"
                 min="1"
@@ -255,6 +271,11 @@ export function MolecularControls({
           </div>
         </>
       )}
+      <p>
+        One node and one scientific driver. CPU budget does not request multiple
+        MPI ranks. The backend validates the selected environment; configure its
+        executable, modules, and image on the Environment page.
+      </p>
       {error && (
         <p role="alert" className="error">
           {error}

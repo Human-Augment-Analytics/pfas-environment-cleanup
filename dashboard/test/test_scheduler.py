@@ -530,6 +530,7 @@ def test_slurm_api_freezes_resources_and_exposes_scheduler_state(
 
     from dashboard.app.server import create_app
 
+    manager.close()
     app = create_app(manager.config)
     client = TestClient(app)
     request = {

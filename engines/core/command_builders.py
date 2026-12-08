@@ -27,6 +27,11 @@ def _executable_probe(*, executables: tuple[str, ...]) -> list[str]:
     return ["/bin/sh", "-c", " && ".join(checks)]
 
 
+def _validate_input_name(name: str) -> None:
+    if not name or Path(name).name != name or name in (".", "..") or "\0" in name:
+        raise ValueError("input_name must be a calculation-relative basename")
+
+
 def _prepare(*, workdir: Path, files: tuple[tuple[Path, str], ...]) -> Path:
     """Require an empty destination; validate all sources before copying anything."""
     destination = workdir.absolute()
@@ -60,20 +65,20 @@ class ORCACommandBuilder:
     input_file: Path
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
 
     def __post_init__(self) -> None:
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.executable, self.INPUT_FILENAME]
+        return [self.executable, self.input_name]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
 
     def prepare_workdir(self, *, workdir: Path) -> Path:
-        return _prepare(
-            workdir=workdir, files=((self.input_file, self.INPUT_FILENAME),)
-        )
+        return _prepare(workdir=workdir, files=((self.input_file, self.input_name),))
 
     def get_availability_command(self) -> list[str]:
         return _executable_probe(executables=(self.executable,))
@@ -99,9 +104,11 @@ class XTBCommandBuilder:
     multiplicity: int = 1
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
     optimize: bool = False
 
     def __post_init__(self) -> None:
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
         xtb.positive_integer(name="multiplicity", value=self.multiplicity)
         if type(self.charge) is not int:
@@ -109,7 +116,7 @@ class XTBCommandBuilder:
 
     def get_command(self) -> list[str]:
         command = xtb.XTBAdapter.get_command(
-            input_file=self.INPUT_FILENAME,
+            input_file=self.input_name,
             charge=self.charge,
             multiplicity=self.multiplicity,
             cpus=self.cpus,
@@ -121,9 +128,7 @@ class XTBCommandBuilder:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
 
     def prepare_workdir(self, *, workdir: Path) -> Path:
-        return _prepare(
-            workdir=workdir, files=((self.input_file, self.INPUT_FILENAME),)
-        )
+        return _prepare(workdir=workdir, files=((self.input_file, self.input_name),))
 
     def get_availability_command(self) -> list[str]:
         return _executable_probe(executables=(self.executable,))
@@ -148,12 +153,14 @@ class QuantumESPRESSOCommandBuilder:
     pseudopotentials: tuple[Path, ...]
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
 
     def __post_init__(self) -> None:
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.executable, "-in", self.INPUT_FILENAME]
+        return [self.executable, "-in", self.input_name]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -161,7 +168,7 @@ class QuantumESPRESSOCommandBuilder:
     def prepare_workdir(self, *, workdir: Path) -> Path:
         return _prepare(
             workdir=workdir,
-            files=((self.input_file, self.INPUT_FILENAME),)
+            files=((self.input_file, self.input_name),)
             + tuple((path, path.name) for path in self.pseudopotentials),
         )
 
@@ -194,12 +201,14 @@ class CP2KCommandBuilder:
     potential_file: Path
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
 
     def __post_init__(self) -> None:
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.executable, "-i", self.INPUT_FILENAME]
+        return [self.executable, "-i", self.input_name]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -208,7 +217,7 @@ class CP2KCommandBuilder:
         return _prepare(
             workdir=workdir,
             files=(
-                (self.input_file, self.INPUT_FILENAME),
+                (self.input_file, self.input_name),
                 (self.basis_file, self.BASIS_FILENAME),
                 (self.potential_file, self.POTENTIAL_FILENAME),
             ),
@@ -235,12 +244,20 @@ class CRESTCommandBuilder:
     DEFINITION: ClassVar[str] = "crest.def"
     EXECUTABLE: ClassVar[str] = "crest"
     INPUT_FILENAME: ClassVar[str] = "source.xyz"
+    QUICK_ARGUMENTS: ClassVar[tuple[str, ...]] = (
+        "--gbsa",
+        "water",
+        "-quick",
+        "-mdlen",
+        "1.0",
+    )
 
     input_file: Path
     charge: int = 0
     multiplicity: int = 1
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
     quick: bool = False
 
     xtb_executable: str = XTBCommandBuilder.EXECUTABLE
@@ -248,6 +265,11 @@ class CRESTCommandBuilder:
     BLAS_THREAD_ENV: ClassVar[str] = "OPENBLAS_NUM_THREADS"
 
     def __post_init__(self) -> None:
+        if self.xtb_executable != XTBCommandBuilder.EXECUTABLE:
+            raise ValueError(
+                "CREST resolves xtb through PATH; a probe override cannot select its dependency"
+            )
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
         xtb.positive_integer(name="multiplicity", value=self.multiplicity)
         if type(self.charge) is not int:
@@ -256,11 +278,11 @@ class CRESTCommandBuilder:
     def get_command(self) -> list[str]:
         return [
             self.executable,
-            self.INPUT_FILENAME,
+            self.input_name,
             "--gfn2",
             "-T",
             str(self.cpus),
-            *(["--gbsa", "water", "-quick", "-mdlen", "1.0"] if self.quick else []),
+            *(self.QUICK_ARGUMENTS if self.quick else ()),
             "--chrg",
             str(self.charge),
             "--uhf",
@@ -273,9 +295,7 @@ class CRESTCommandBuilder:
         return environment
 
     def prepare_workdir(self, *, workdir: Path) -> Path:
-        return _prepare(
-            workdir=workdir, files=((self.input_file, self.INPUT_FILENAME),)
-        )
+        return _prepare(workdir=workdir, files=((self.input_file, self.input_name),))
 
     def get_availability_command(self) -> list[str]:
         return _executable_probe(executables=(self.executable, self.xtb_executable))
@@ -308,8 +328,10 @@ class CENSOCommandBuilder:
     multiplicity: int = 1
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
 
     def __post_init__(self) -> None:
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
         xtb.positive_integer(name="multiplicity", value=self.multiplicity)
         if type(self.charge) is not int:
@@ -319,7 +341,7 @@ class CENSOCommandBuilder:
         return [
             self.executable,
             "-i",
-            self.INPUT_FILENAME,
+            self.input_name,
             "--refinement",
             "--inprc",
             self.CONFIG_FILENAME,
@@ -341,7 +363,7 @@ class CENSOCommandBuilder:
         return _prepare(
             workdir=workdir,
             files=(
-                (self.input_file, self.INPUT_FILENAME),
+                (self.input_file, self.input_name),
                 (self.config_file, self.CONFIG_FILENAME),
             ),
         )
@@ -392,12 +414,14 @@ class PySCFCommandBuilder:
     inputs: tuple[Path, ...]
     executable: str = EXECUTABLE
     cpus: int = 1
+    input_name: str = INPUT_FILENAME
 
     def __post_init__(self) -> None:
+        _validate_input_name(self.input_name)
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.executable, "-I", self.INPUT_FILENAME]
+        return [self.executable, "-I", self.input_name]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -405,7 +429,7 @@ class PySCFCommandBuilder:
     def prepare_workdir(self, *, workdir: Path) -> Path:
         return _prepare(
             workdir=workdir,
-            files=((self.driver, self.INPUT_FILENAME),)
+            files=((self.driver, self.input_name),)
             + tuple((path, path.name) for path in self.inputs),
         )
 
