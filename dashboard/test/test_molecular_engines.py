@@ -272,5 +272,102 @@ def test_ensemble_parser_validates_output_and_atom_order(
 
 def test_censo_ensemble_uses_generated_conformer_names() -> None:
     frames = xyz.ensemble(WATER.replace("Fixed water", "../CONF1 -5.0") + WATER)
-    rendered = xyz.ensemble(engines.censo_ensemble(frames))
+    rendered = xyz.ensemble(engines.CENSO.ensemble(frames))
     assert [item.comment for item in rendered] == ["CONF1 -5", "CONF2"]
+
+
+def configure_preparation_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    engine: Engine,
+    **runtime_files: Path,
+) -> Path:
+    driver = tmp_path / "fixture executable"
+    driver.write_text("#!/bin/bash\nexit 0\n")
+    driver.chmod(0o755)
+    settings = tmp_path / "runtime.toml"
+    paths = {"executable": driver, **runtime_files}
+    settings.write_text(
+        f"[local.{engine}]\nversion = 'fixture'\nsmoke_evidence = 'fixture'\n"
+        + "".join(f"{key} = {json.dumps(str(path))}\n" for key, path in paths.items())
+    )
+    monkeypatch.setenv(engines.RUNTIME_CONFIG_ENV, str(settings))
+    return driver
+
+
+def test_cp2k_prepares_deck_and_data_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    basis, potential = tmp_path / "basis", tmp_path / "potential"
+    basis.write_text("fixture basis\n")
+    potential.write_text("fixture potential\n")
+    driver = configure_preparation_runtime(
+        tmp_path, monkeypatch, Engine.CP2K, basis=basis, potential=potential
+    )
+    request = water_request()
+    request.update(engine=Engine.CP2K, operation=Operation.OPTIMIZATION)
+
+    job = engines.prepare(request, "local", 1)
+
+    assert "  RUN_TYPE GEO_OPT\n" in job.text
+    assert "    BASIS_SET_FILE_NAME basis.dat\n" in job.text
+    assert "    POTENTIAL_FILE_NAME potential.dat\n" in job.text
+    assert "      ABC 10 10 10\n" in job.text
+    geometry = xyz.ensemble(WATER)[0]
+    assert geometry.coordinates in job.text
+    assert "      POTENTIAL GTH-PBE-q6\n" in job.text
+    assert job.files == {
+        "geometry.xyz": geometry.xyz,
+        "basis.dat": "fixture basis\n",
+        "potential.dat": "fixture potential\n",
+    }
+    assert job.command == [
+        "env",
+        *(f"{name}=1" for name in execution.THREAD_ENV_VARS),
+        str(driver),
+        "-i",
+        execution.INPUT_FILE,
+    ]
+
+
+def test_censo_prepares_ensemble_and_worker_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "refinement.ini"
+    driver = configure_preparation_runtime(
+        tmp_path, monkeypatch, Engine.CENSO, config=config
+    )
+    settings = f"[paths]\norca = {driver}\nxtb = {driver}\n"
+    config.write_text(settings)
+    request = water_request()
+    request.update(
+        engine=Engine.CENSO,
+        operation=Operation.REFINEMENT,
+        xyz=WATER.replace("Fixed water", "../untrusted -76.125") + WATER,
+    )
+
+    job = engines.prepare(request, "local", 4)
+
+    source = xyz.ensemble(WATER)[0].xyz
+    assert job.text == source.replace("Fixed water", "CONF1 -76.125") + source.replace(
+        "Fixed water", "CONF2"
+    )
+    assert job.files == {"censo.ini": settings, "geometry.xyz": job.text}
+    assert job.command == [
+        "env",
+        *(f"{name}=1" for name in execution.THREAD_ENV_VARS),
+        str(driver),
+        "-i",
+        "geometry.xyz",
+        "--refinement",
+        "--inprc",
+        "censo.ini",
+        "--maxcores",
+        "4",
+        "--omp-min",
+        "1",
+        "-c",
+        "0",
+        "-u",
+        "0",
+    ]

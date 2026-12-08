@@ -344,7 +344,7 @@ def test_bounded_crest_fixed_protocol_and_timeout(
     )
     review = workflows.review(workflow_manager, search)
     assert len(review["legs"]) == 1
-    assert set(engines.CREST_QUICK_ARGUMENTS) <= set(review["legs"][0]["command"])
+    assert set(engines.CREST.QUICK_ARGUMENTS) <= set(review["legs"][0]["command"])
     assert (
         review["legs"][0]["resources"]["timeout"]
         == workflow_models.MAX_CONFORMER_SECONDS

@@ -66,7 +66,7 @@ def resolve(
             or method.settings
         ):
             raise ValueError("Bounded searches use the local CREST preset")
-        return Engine.CREST, dict(engines.CREST_QUICK_SETTINGS)
+        return Engine.CREST, dict(engines.CREST.QUICK_SETTINGS)
     if operation == Operation.OPTIMIZATION and method.preset != calculations.XTB_PRESET:
         raise ValueError("Workflow optimization requires the local xTB preset")
     preset = calculations.PRESETS.get(method.preset)
@@ -190,7 +190,7 @@ def capture_protocol(
     runtime = engines.read_runtime(engine, request["target"])
     evidence = runtime.evidence
     if operation == Operation.ENSEMBLE_SEARCH:
-        evidence = engines.bounded_crest_evidence(request["target"])
+        evidence = engines.CREST.bounded_evidence(request["target"])
     settings_hash = measurements.signature(settings)
     preview.update(
         runtime_evidence=evidence,

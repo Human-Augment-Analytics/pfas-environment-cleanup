@@ -65,7 +65,7 @@ PRESETS = {
     CREST_PRESET: Preset(
         Engine.CREST,
         Operation.ENSEMBLE_SEARCH,
-        engines.CREST_QUICK_SETTINGS,
+        engines.CREST.QUICK_SETTINGS,
     ),
     "molecular-dft-v1": Preset(
         Engine.PYSCF,
@@ -132,7 +132,7 @@ def operation_status(info: dict, operation: str, target_enabled: bool) -> Availa
 
 def bounded_search_status(info: dict, target_enabled: bool) -> Availability:
     status = operation_status(info, engines.Operation.ENSEMBLE_SEARCH, target_enabled)
-    if status["available"] and not info.get(engines.CREST_QUICK_EVIDENCE_KEY):
+    if status["available"] and not info.get(engines.CREST.QUICK_EVIDENCE_KEY):
         return {
             "available": False,
             "reason": engines.VERIFICATION_INCOMPLETE,
@@ -145,7 +145,7 @@ def catalog(adapters: dict, qe_runtimes: dict, target_enabled: bool) -> dict:
     entries = {
         engine: {
             **runtime,
-            "implemented_operations": engines.OPERATIONS[engine],
+            "implemented_operations": engines.ENGINES[engine].operations,
             "available": runtime["available"] and target_enabled,
             **(
                 {"reason": TARGET_UNAVAILABLE, "message": TARGET_UNAVAILABLE_MESSAGE}
@@ -154,7 +154,7 @@ def catalog(adapters: dict, qe_runtimes: dict, target_enabled: bool) -> dict:
             ),
             "operation_status": {
                 operation: operation_status(runtime, operation, target_enabled)
-                for operation in engines.OPERATIONS[engine]
+                for operation in engines.ENGINES[engine].operations
             },
         }
         for engine, runtime in adapters.items()

@@ -16,7 +16,7 @@ NUMBER = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][-+]?\d+)?)"
 REFINEMENT_REPORT = "3_REFINEMENT.json"
 OPTIMIZED_FILES = {
     Engine.ORCA: "input.xyz",
-    Engine.CP2K: f"{engines.CP2K_PROJECT}-pos-1.xyz",
+    Engine.CP2K: f"{engines.CP2K.PROJECT}-pos-1.xyz",
     Engine.XTB: "xtbopt.xyz",
 }
 ENSEMBLE_FILES = {
