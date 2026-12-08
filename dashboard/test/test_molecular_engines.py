@@ -542,3 +542,42 @@ def test_container_identity_is_archived_and_checked_before_launch(
     assert result.returncode != 0
     assert "container image changed" in result.stderr
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("operation", [Operation.SINGLE_POINT, Operation.OPTIMIZATION])
+@pytest.mark.parametrize("quick", [False, True])
+def test_xtb_standalone_bridge_preserves_spec(
+    operation: Operation, quick: bool
+) -> None:
+    from dashboard.core.chemistry.engine_adapters import base, xtb
+    from engines.xtb import XTBAdapter
+
+    calculation = base.Calculation.from_request(
+        water_request()
+        | {"engine": Engine.XTB, "operation": operation, "crest_quick": quick},
+        cpus=4,
+    )
+    spec = xtb.prepare(calculation)
+    assert list(spec.command.argv()) == XTBAdapter.get_command(
+        input_file=base.SOURCE_FILE,
+        cpus=4,
+        optimize=operation == Operation.OPTIMIZATION,
+    )
+    assert spec.environment == base.thread_environment(4)
+    assert spec.input_text == calculation.frames[0].xyz
+    assert spec.artifacts == (base.InputArtifact(base.SOURCE_FILE, spec.input_text),)
+    assert spec.protocol == (xtb.QUICK_PROTOCOL if quick else "GFN2-xTB")
+
+
+def test_xtb_bridge_rejects_unsupported_inputs() -> None:
+    from dataclasses import replace
+
+    from dashboard.core.chemistry.engine_adapters import base, xtb
+
+    calculation = base.Calculation.from_request(water_request(), cpus=1)
+    for invalid in (
+        replace(calculation, frames=calculation.frames * 2),
+        replace(calculation, operation=Operation.ENSEMBLE_SEARCH),
+    ):
+        with pytest.raises(ValueError, match="one XYZ frame"):
+            xtb.prepare(invalid)

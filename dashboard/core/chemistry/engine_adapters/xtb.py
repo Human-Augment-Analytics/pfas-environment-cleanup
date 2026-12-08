@@ -1,28 +1,14 @@
 """Prepare standalone GFN2-xTB energy and geometry optimization jobs."""
 
-from dashboard.core.backends.specs import CommandSpec
+from dashboard.core.backends.specs import CommandSpec, EnvironmentVariable
 from dashboard.core.chemistry.engine_adapters import base, output
 from dashboard.core.chemistry.engine_models import Engine, Operation, ScientificResult
+from engines import xtb as native_xtb
 
 OPERATIONS = (Operation.SINGLE_POINT, Operation.OPTIMIZATION)
-MODEL = "2"
-PROTOCOL = "GFN2-xTB"
+PROTOCOL = native_xtb.PROTOCOL
 QUICK_PROTOCOL = "GFN2-xTB GBSA water quick 1 ps"
 VERSION_PROBE = CommandSpec(Engine.XTB, ("--version",))
-
-
-def arguments(calculation: base.Calculation) -> tuple[str, ...]:
-    """Render native flags with the requested xTB thread count."""
-    mode = "--opt" if calculation.operation == Operation.OPTIMIZATION else "--sp"
-    return (
-        base.SOURCE_FILE,
-        mode,
-        "--gfn",
-        MODEL,
-        "--parallel",
-        str(calculation.cpus),
-        *base.charge_spin_arguments(calculation, "--chrg", "--uhf"),
-    )
 
 
 def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
@@ -32,12 +18,21 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
             "xTB requires one XYZ frame and an energy or optimization operation"
         )
     source = calculation.frames[0].xyz
+    argv = native_xtb.XTBAdapter.get_command(
+        input_file=base.SOURCE_FILE,
+        charge=calculation.charge,
+        multiplicity=calculation.multiplicity,
+        cpus=calculation.cpus,
+        optimize=calculation.operation == Operation.OPTIMIZATION,
+    )
+    environment = native_xtb.XTBAdapter.get_environment(cpus=calculation.cpus)
+    # Bridge into reviewed runtime specs; resolution and parsing stay in the dashboard.
     return base.EngineJobSpec(
-        CommandSpec(Engine.XTB, arguments(calculation)),
+        CommandSpec(argv[0], tuple(argv[1:])),
         source,
         QUICK_PROTOCOL if calculation.crest_quick else PROTOCOL,
         (base.InputArtifact(base.SOURCE_FILE, source),),
-        base.thread_environment(calculation.cpus),
+        tuple(EnvironmentVariable(name, value) for name, value in environment.items()),
     )
 
 

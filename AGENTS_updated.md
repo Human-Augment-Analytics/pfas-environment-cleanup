@@ -149,3 +149,16 @@ Updated 2026-12-08 during composable standalone CLI refactoring:
   scientific engines, and dashboard scheduling.
 - Keep entry points together at the bottom, dispatch with argparse function
   defaults, and match parser destinations to constructor keyword parameters.
+
+Updated 2026-12-08 during standalone xTB extraction:
+
+- Keep native scientific command construction in a standalone `engines` package.
+  Use stateless classes with static/class methods for parallel engine families,
+  ordinary typed argv/environment values, and keyword-only parameters.
+- Keep `engines` and `engine_cli` independent in both directions; compose them at
+  call sites. Keep serialization, argparse, and I/O outside scientific adapters.
+- Start with one complete engine before adding shared interfaces or migrating
+  others. Avoid parent classes, factories, protocols, and speculative layers.
+- Retain dashboard bridges only for concrete reviewed-input, runtime, provenance,
+  parsing, monitoring, and scheduling capabilities. Preserve direct Slurm scripts
+  and runtime guards during incremental native command extraction.
