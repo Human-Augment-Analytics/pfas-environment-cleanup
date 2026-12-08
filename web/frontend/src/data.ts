@@ -167,31 +167,6 @@ export type Preview = {
   pseudopotentials: Record<string, string>;
   geometry: Geometry;
 };
-export async function readSnapshot(): Promise<Data> {
-  const response = await fetch(new URL("snapshot/data.json", document.baseURI));
-  if (!response.ok) throw new Error("Cannot load exported snapshot");
-  return response.json();
-}
-
-export async function post<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch("/api/" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) {
-    const error: { detail?: string | { loc: string[]; msg: string }[] } =
-      await response.json();
-    const message = Array.isArray(error.detail)
-      ? error.detail
-          .map((entry) => `${entry.loc?.slice(1).join(".")}: ${entry.msg}`)
-          .join("; ")
-      : error.detail;
-    throw new Error(message || response.statusText);
-  }
-  return response.json();
-}
-
 export type Resources = {
   cpus: number;
   memory_bytes: number;

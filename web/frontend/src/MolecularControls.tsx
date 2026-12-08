@@ -1,5 +1,8 @@
+import { CapabilityHelp } from "./features/environment/CapabilityHelp";
+import type { Catalog } from "./workflowData";
 import { useState } from "react";
-import { Action, EngineInventory, SchedulerSettings, post } from "./data";
+import { Action, EngineInventory, SchedulerSettings } from "./data";
+import { post } from "./api/transport";
 import { SlurmSettings } from "./SlurmSettings";
 import * as execution from "./execution";
 
@@ -15,10 +18,12 @@ type MolecularPreview = {
 export function MolecularControls({
   candidate,
   inventory,
+  catalog,
   action,
 }: {
   candidate: string;
   inventory: EngineInventory;
+  catalog: Catalog;
   action: (path: string, body?: Action) => Promise<void>;
 }) {
   const [target, setTarget] = useState("local");
@@ -40,6 +45,9 @@ export function MolecularControls({
     signature: string;
     preview: MolecularPreview;
   }>();
+  const targetEntries = Object.entries(catalog[target] ?? {}).filter(
+    ([, entry]) => !entry.runtimes,
+  );
   const available = Object.entries(inventory[target] ?? {}).filter(
     ([, entry]) => entry.available,
   );
@@ -104,8 +112,10 @@ export function MolecularControls({
             value={target}
             onChange={(event) => setTarget(event.target.value)}
           >
-            {Object.keys(inventory).map((name) => (
-              <option key={name}>{name}</option>
+            {Object.keys(catalog).map((name) => (
+              <option key={name} disabled={!inventory[name]}>
+                {name}
+              </option>
             ))}
           </select>
         </label>
@@ -117,8 +127,8 @@ export function MolecularControls({
             disabled={!available.length}
           >
             {!available.length && <option value="">No verified engines</option>}
-            {available.map(([name, entry]) => (
-              <option key={name} value={name}>
+            {targetEntries.map(([name, entry]) => (
+              <option key={name} value={name} disabled={!entry.available}>
                 {name} {entry.version}
               </option>
             ))}
@@ -131,14 +141,48 @@ export function MolecularControls({
             onChange={(event) => setOperation(event.target.value)}
             disabled={!operation}
           >
-            {operations.map((name) => (
-              <option key={name} value={name}>
+            {catalog[target]?.[engine]?.implemented_operations.map((name) => (
+              <option
+                key={name}
+                value={name}
+                disabled={!operations.includes(name)}
+              >
                 {name.replace(/_/g, " ")}
               </option>
             ))}
           </select>
         </label>
       </div>
+      {Object.entries(catalog)
+        .filter(([name]) => !inventory[name])
+        .map(([name, entries]) => (
+          <CapabilityHelp
+            key={name}
+            target={name}
+            status={entries.xtb}
+            label={name}
+          />
+        ))}
+      {targetEntries.map(([name, entry]) => (
+        <CapabilityHelp
+          key={name}
+          target={target}
+          engine={name}
+          status={entry}
+          label={name}
+        />
+      ))}
+      {Object.entries(catalog[target]?.[engine]?.operation_status ?? {}).map(
+        ([name, status]) => (
+          <CapabilityHelp
+            key={name}
+            target={target}
+            engine={engine}
+            status={status}
+            label={name.replace(/_/g, " ")}
+          />
+        ),
+      )}
       {!!engine && (
         <>
           <label>

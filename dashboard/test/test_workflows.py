@@ -21,6 +21,7 @@ from dashboard.core.config import Config
 from dashboard.core.jobs import (
     measurements,
     persistence,
+    read_models,
     workflow_groups,
     workflow_models,
     workflow_planning,
@@ -70,6 +71,24 @@ def specification() -> workflow_models.Specification:
         [1, 2, 3],
         [4, 5, 6],
         dict.fromkeys(interaction.LEGS, interaction.Spin(0, 1)),
+    )
+
+
+def test_capabilities_report_why_workflow_presets_are_disabled(
+    workflow_manager: Manager,
+) -> None:
+    report = read_models.capabilities(workflow_manager)
+    local = report["calculation_catalog"][execution.ExecutionMode.LOCAL]
+    slurm = report["calculation_catalog"][execution.ExecutionMode.SLURM]
+    presets = report["calculation_presets"]
+
+    assert presets[XTB_PRESET]["availability"]["local"]["available"]
+    assert local[engines.Engine.CREST]["bounded_search_status"]["available"]
+    assert local[engines.Engine.ORCA]["reason"] == engines.NOT_CONFIGURED
+    assert slurm[engines.Engine.XTB]["reason"] == calculations.TARGET_UNAVAILABLE
+    assert (
+        presets["aqueous-dft-v1"]["availability"]["local"]["reason"]
+        == calculations.OPERATION_NOT_IMPLEMENTED
     )
 
 

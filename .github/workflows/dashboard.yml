@@ -23,6 +23,12 @@ jobs:
       - run: uv run --locked --no-default-groups --group web --group dev ruff check dashboard
       - run: uv run --locked --no-default-groups --group web --group dev ruff format --check dashboard
       - run: npm ci --prefix web/frontend
+      - name: Check generated dashboard API types
+        run: |
+          uv run --locked --no-default-groups --group web python -m dashboard.app.openapi > /tmp/pfas-dashboard-openapi.json
+          npm exec --prefix web/frontend -- openapi-typescript /tmp/pfas-dashboard-openapi.json -o web/frontend/src/api/generated.ts
+          npm exec --prefix web/frontend -- prettier --write web/frontend/src/api/generated.ts
+          git diff --exit-code -- web/frontend/src/api/generated.ts
       - run: npm run format:check --prefix web/frontend
       - run: PFAS_DATA_MODE=snapshot npm run build --prefix web/frontend
       - run: cp -r web/snapshot web/frontend/dist/snapshot

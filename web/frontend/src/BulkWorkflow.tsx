@@ -1,6 +1,8 @@
+import { useNavigate } from "@tanstack/react-router";
+import { CapabilityHelp } from "./features/environment/CapabilityHelp";
 import { useState } from "react";
-import { post } from "./data";
-import { WorkflowReview } from "./WorkflowPanel";
+import { post } from "./api/transport";
+import { WorkflowReview } from "./features/simulations/WorkflowReview";
 import * as workflow from "./workflowData";
 
 const MAX_CANDIDATES = 20;
@@ -13,12 +15,11 @@ type GroupReview = {
 export function BulkWorkflow({
   ids,
   presets,
-  catalog,
 }: {
   ids: string[];
   presets: Record<string, workflow.Preset>;
-  catalog: workflow.Catalog;
 }) {
+  const navigate = useNavigate();
   const [included, setIncluded] = useState(
     ids.length <= MAX_CANDIDATES ? ids : [],
   );
@@ -31,13 +32,7 @@ export function BulkWorkflow({
   const [review, setReview] = useState<GroupReview | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const protocols = [workflow.xtbPreset, workflow.pyscfPreset].filter((id) => {
-    const preset = presets[id];
-    return (
-      preset?.frozen_targets.includes(workflow.localTarget) &&
-      catalog.local?.[preset.engine]?.operations?.includes(preset.operation)
-    );
-  });
+  const protocols = [workflow.xtbPreset, workflow.pyscfPreset];
 
   async function run(operation: () => Promise<void>) {
     setBusy(true);
@@ -105,7 +100,7 @@ export function BulkWorkflow({
         preview_id: review?.preview_id,
       },
     );
-    location.hash = `/jobs?group=${receipt.group_id}`;
+    await navigate({ to: "/jobs", search: { group: receipt.group_id } });
   }
 
   return (
@@ -144,21 +139,33 @@ export function BulkWorkflow({
           ))}
         </details>
         {protocols.map((preset) => (
-          <label key={preset}>
-            <input
-              type="checkbox"
-              checked={methods.includes(preset)}
-              onChange={(event) => {
-                setMethods(
-                  event.target.checked
-                    ? [...methods, preset]
-                    : methods.filter((id) => id !== preset),
-                );
-                setReview(null);
-              }}
-            />{" "}
-            {preset === workflow.xtbPreset ? "GFN2-xTB" : "PySCF PBE/3-21G"}
-          </label>
+          <div key={preset}>
+            <label>
+              <input
+                type="checkbox"
+                checked={methods.includes(preset)}
+                disabled={
+                  !presets[preset]?.availability?.[workflow.localTarget]
+                    ?.available
+                }
+                onChange={(event) => {
+                  setMethods(
+                    event.target.checked
+                      ? [...methods, preset]
+                      : methods.filter((id) => id !== preset),
+                  );
+                  setReview(null);
+                }}
+              />{" "}
+              {preset === workflow.xtbPreset ? "GFN2-xTB" : "PySCF PBE/3-21G"}
+            </label>
+            <CapabilityHelp
+              target={workflow.localTarget}
+              engine={presets[preset]?.engine}
+              status={presets[preset]?.availability?.[workflow.localTarget]}
+              label={workflow.protocolName(preset)}
+            />
+          </div>
         ))}
         <button disabled={!included.length} onClick={() => void run(prepare)}>
           Prepare starting poses

@@ -1,3 +1,5 @@
+import type { components } from "./api/generated";
+
 export const workflowPath = "workflows";
 export const pollMilliseconds = 3000;
 export const frozen = "frozen_interaction";
@@ -35,27 +37,15 @@ export type Method = {
   timeout: number | null;
   settings: Record<string, number>;
 };
-export type Preset = {
-  engine: string;
-  operation: string;
-  settings: Record<string, string | number>;
-  frozen_targets: string[];
-  implemented: boolean;
-};
-export type Catalog = Record<
-  string,
-  Record<
-    string,
-    {
-      available: boolean;
-      implemented_operations: string[];
-      operations?: string[];
-      smoke_evidence?: string;
-      bounded_search_smoke_evidence?: string;
-      message?: string;
-    }
-  >
+export type Availability = components["schemas"]["Availability"];
+type PublishedPreset = Omit<
+  components["schemas"]["CalculationPreset"],
+  "availability"
 >;
+export type Preset = PublishedPreset &
+  Partial<Pick<components["schemas"]["CalculationPreset"], "availability">>;
+export type Catalog =
+  components["schemas"]["Capabilities"]["calculation_catalog"];
 type Range = {
   count: number;
   median: number;
@@ -221,13 +211,6 @@ export function workflowLegs(result: Workflow): Leg[] {
     ...Object.values(result.preparation),
     ...methods.flatMap((method) => Object.values(method.legs)),
   ];
-}
-
-export async function get<T>(path: string): Promise<T> {
-  const response = await fetch("/api/" + path);
-  if (!response.ok)
-    throw new Error((await response.json()).detail || response.statusText);
-  return response.json();
 }
 
 export function protocolName(id: string): string {

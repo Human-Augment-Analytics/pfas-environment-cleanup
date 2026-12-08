@@ -3,12 +3,12 @@ import * as execution from "./execution";
 import { useState } from "react";
 import {
   Action,
-  post,
   Preview,
   RuntimeInfo,
   InputVersion,
   SchedulerSettings,
 } from "./data";
+import { post } from "./api/transport";
 import { SlurmSettings } from "./SlurmSettings";
 import { GeometryViewer } from "./GeometryViewer";
 export function RunControls({

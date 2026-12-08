@@ -57,9 +57,13 @@ const GRID_MODULES = [
 const theme = themeQuartz.withParams({
   fontFamily: "system-ui, sans-serif",
   fontSize: 13,
-  headerBackgroundColor: "#e3edef",
-  headerTextColor: "#153c46",
-  selectedRowBackgroundColor: "#edf4f8",
+  backgroundColor: "var(--panel-background)",
+  foregroundColor: "var(--ink)",
+  borderColor: "var(--line)",
+  accentColor: "var(--focus)",
+  headerBackgroundColor: "var(--table-header)",
+  headerTextColor: "var(--heading)",
+  selectedRowBackgroundColor: "var(--selection)",
 });
 const defaultColDef: ColDef<Candidate> = {
   sortable: true,
@@ -180,7 +184,7 @@ export function CandidateGrid({
           numeric("cluster", "ID", {
             valueGetter: (p) => numericValue(p.data?.id),
             cellRenderer: (p: ICellRendererParams<Candidate>) =>
-              p.data && <a href={`#candidate/${p.data.id}`}>{p.data.id}</a>,
+              p.data && <a href={`#/candidates/${p.data.id}`}>{p.data.id}</a>,
           }),
           numeric("n_points", "Points"),
           numeric("MolecularWeight", "Avg MW", {

@@ -7,6 +7,7 @@ from typing import cast
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi.datastructures import Default
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
@@ -643,10 +644,24 @@ def manager_for(request: Request) -> Manager:
     return request.app.state.manager
 
 
+CONDITIONAL_RESPONSE_MODELS = {
+    overview: read_models.Overview,
+    jobs_status: read_models.JobsStatus,
+    capabilities: read_models.Capabilities,
+}
+
+
 def get_router() -> APIRouter:
     router = APIRouter()
     for method, path, endpoint in ROUTES:
-        router.add_api_route(path, endpoint, methods=[method])
+        model = CONDITIONAL_RESPONSE_MODELS.get(endpoint)
+        router.add_api_route(
+            path,
+            endpoint,
+            methods=[method],
+            response_model=model if model else Default(None),
+            responses={304: {"description": "Not modified"}} if model else None,
+        )
     return router
 
 

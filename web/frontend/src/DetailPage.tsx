@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import type { Action, Candidate, Task } from "./data";
-import { post } from "./data";
+import { post } from "./api/transport";
 import { PubChemLink } from "./PubChemLink";
 import { live, useRead } from "./readModel";
 import { ComparisonTable } from "./WorkflowComparison";

@@ -2,7 +2,7 @@
 
 import json
 from hashlib import sha256
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from dashboard.core import models
 from dashboard.core.chemistry import calculations
@@ -40,6 +40,11 @@ class AcceptedResult(TypedDict):
     operation: str
     energy: float | None
     units: str | None
+
+
+class JobsStatus(TypedDict):
+    active: int
+    revision: str
 
 
 class Overview(TypedDict):
@@ -245,11 +250,38 @@ def candidate_structure(manager: "Manager", candidate: str) -> list[StructureAtt
     return list(selected.values())
 
 
-def capabilities(manager: "Manager") -> dict:
+class EngineCapability(calculations.Availability):
+    implemented_operations: list[str]
+    operations: NotRequired[list[str]]
+    operation_status: NotRequired[dict[str, calculations.Availability]]
+    version: NotRequired[str]
+    smoke_evidence: NotRequired[str]
+    bounded_search_smoke_evidence: NotRequired[str]
+    bounded_search_status: NotRequired[calculations.Availability]
+    runtimes: NotRequired[dict[str, dict[str, object]]]
+
+
+class CalculationPreset(TypedDict):
+    engine: str
+    operation: str
+    settings: dict[str, str | int]
+    frozen_targets: list[str]
+    implemented: bool
+    availability: dict[str, calculations.Availability]
+
+
+class Capabilities(TypedDict):
+    calculation_presets: dict[str, CalculationPreset]
+    calculation_catalog: dict[str, dict[str, EngineCapability]]
+    queue: dict[str, object]
+
+
+def capabilities(manager: "Manager") -> Capabilities:
     runtimes = manager.runtimes.availability()
+    catalog = manager.calculation_catalog(runtimes)
     return {
-        "calculation_presets": calculations.presets(),
-        "calculation_catalog": manager.calculation_catalog(runtimes),
+        "calculation_presets": calculations.reported_presets(catalog),
+        "calculation_catalog": catalog,
         "queue": {
             "settings": manager.settings,
             "runtimes": runtimes,
@@ -323,7 +355,7 @@ def ram_summaries(manager: "Manager", processes: int) -> list[dict]:
     ]
 
 
-def jobs_status(manager: "Manager") -> dict[str, int | str]:
+def jobs_status(manager: "Manager") -> JobsStatus:
     with manager.store.lock:
         rows = manager.store.db.execute(
             """

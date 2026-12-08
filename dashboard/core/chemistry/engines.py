@@ -79,12 +79,27 @@ def checksum(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+class RuntimeUnavailable(ValueError):
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+NOT_CONFIGURED = "runtime_not_configured"
+NOT_INSTALLED = "software_not_installed"
+VERIFICATION_INCOMPLETE = "verification_incomplete"
+UNMET_PREREQUISITE = "unmet_prerequisite"
+
+
 def configured_path(value: object, *, executable: bool = False) -> Path:
     if not isinstance(value, str):
         raise ValueError("Expected an absolute runtime file path")  # noqa: TRY004
     path = Path(value)
     if not path.is_absolute() or not path.is_file():
-        raise ValueError(f"Runtime file is unavailable: {path}")
+        raise RuntimeUnavailable(
+            NOT_INSTALLED if executable and path.is_absolute() else UNMET_PREREQUISITE,
+            f"Runtime file is unavailable: {path}",
+        )
     if executable and not os.access(path, os.X_OK):
         raise ValueError(f"Runtime file is not executable: {path}")
     return path
@@ -93,14 +108,17 @@ def configured_path(value: object, *, executable: bool = False) -> Path:
 def runtime_entry(engine: Engine, target: str) -> dict[str, object]:
     settings = os.environ.get(RUNTIME_CONFIG_ENV)
     if not settings:
-        raise ValueError(
-            f"Set {RUNTIME_CONFIG_ENV} to configure verified chemistry engines"
+        raise RuntimeUnavailable(
+            NOT_CONFIGURED,
+            f"Set {RUNTIME_CONFIG_ENV} to configure verified chemistry engines",
         )
     with Path(settings).open("rb") as source:
         target_settings = tomllib.load(source).get(target)
     entry = target_settings.get(engine) if isinstance(target_settings, dict) else None
     if not isinstance(entry, dict):
-        raise ValueError(f"{engine} has no verified {target} runtime")  # noqa: TRY004
+        raise RuntimeUnavailable(
+            NOT_CONFIGURED, f"{engine} has no verified {target} runtime"
+        )
     return entry
 
 
@@ -112,8 +130,9 @@ def runtime_identity(engine: Engine, entry: dict[str, object]) -> tuple[str, str
         or not isinstance(evidence, str)
         or not evidence.strip()
     ):
-        raise ValueError(
-            f"{engine} requires a runtime version and completed smoke evidence"
+        raise RuntimeUnavailable(
+            VERIFICATION_INCOMPLETE,
+            f"{engine} requires a runtime version and completed smoke evidence",
         )
     if engine == Engine.PYSCF and version != pyscf_point.VERSION:
         raise ValueError(f"PySCF pilot requires version {pyscf_point.VERSION}")
@@ -197,6 +216,9 @@ def capabilities(target: str) -> dict[str, dict[str, object]]:
                 "available": False,
                 "operations": operations,
                 "message": str(error),
+                "reason": error.reason
+                if isinstance(error, RuntimeUnavailable)
+                else UNMET_PREREQUISITE,
             }
     return report
 

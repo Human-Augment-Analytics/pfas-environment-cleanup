@@ -1,0 +1,75 @@
+.layout {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: 2rem;
+}
+.sidebar {
+  position: sticky;
+  top: 1rem;
+  align-self: start;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-inline-end: 1px solid var(--line);
+  padding-inline-end: 1rem;
+}
+.sidebar a {
+  padding: 0.45rem;
+}
+.sidebar a[aria-current] {
+  background: var(--control);
+}
+.content {
+  max-width: 76ch;
+}
+.content h1 {
+  margin-block-start: 0;
+}
+.content h2 {
+  border-block-end: 1px solid var(--line);
+  padding-block-end: 0.35em;
+}
+.content :is(h2, h3, h4) {
+  scroll-margin-block-start: 1rem;
+}
+.content :not(pre) > code {
+  background: var(--code-surface);
+  padding: 0.1em 0.25em;
+}
+.content summary {
+  cursor: pointer;
+}
+.tableScroll {
+  overflow-x: auto;
+}
+.tableScroll caption {
+  text-align: start;
+  font-weight: 600;
+  padding-block: 0.45rem;
+}
+.tableScroll :is(th, td) {
+  padding: 0.45rem 0.65rem;
+  vertical-align: top;
+}
+.runtime {
+  border-block-end: 1px solid var(--line);
+  padding-block: 0.5rem;
+}
+.runtime :is(h4, p) {
+  margin-block: 0.35rem;
+}
+.feedback {
+  margin-inline-start: 0.75rem;
+}
+@media (max-width: 48rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .sidebar {
+    position: static;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line);
+    padding-block-end: 0.5rem;
+  }
+}

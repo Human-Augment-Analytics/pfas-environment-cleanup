@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import type { components } from "./api/generated";
+import { lazy, Suspense, useState } from "react";
 import type { Data, Task } from "./data";
 import { JOB_PAGE_SIZE, live, useRead } from "./readModel";
 import type { JobPage } from "./readModel";
 import { WorkflowComparison } from "./WorkflowComparison";
 import type { Workflow } from "./workflowData";
 import { TaskHistory } from "./TaskHistory";
-import { post } from "./data";
+import { post } from "./api/transport";
 
 const Queue = lazy(() =>
   import("./QueueView").then((module) => ({ default: module.QueueView })),
@@ -150,15 +151,15 @@ export default function JobsPage({
   workflow: string | null;
 }) {
   const [offset, setOffset] = useState(0);
-  const [poll, setPoll] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(
     workflow ?? task ?? null,
   );
   const [activeOnly, setActiveOnly] = useState(live && tab !== "other");
   const monitor = live && tab !== "queue" && activeOnly;
-  const status = useRead<{ active: number; revision: string }>(
+  const status = useRead<components["schemas"]["JobsStatus"]>(
     monitor ? "jobs/status" : null,
-    poll,
+    0,
+    (data) => (data?.active ? ACTIVE_POLL_MS : IDLE_POLL_MS),
   );
   const { value, error } = useRead<JobPage>(
     tab === "queue" && live
@@ -166,24 +167,6 @@ export default function JobsPage({
       : `jobs?offset=${offset}&active=${activeOnly}`,
     status.value?.revision,
   );
-  const isActive = Boolean(status.value?.active);
-  useEffect(() => {
-    if (!monitor) return;
-    const refresh = () => {
-      if (!document.hidden) setPoll((previous) => previous + 1);
-    };
-    const timer = window.setInterval(
-      refresh,
-      isActive ? ACTIVE_POLL_MS : IDLE_POLL_MS,
-    );
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [monitor, isActive]);
   const workflows = tab !== "other";
   const count = workflows ? value?.workflows.length : value?.tasks.length;
   return (

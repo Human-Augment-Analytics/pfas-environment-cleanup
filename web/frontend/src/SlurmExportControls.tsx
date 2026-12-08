@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { post } from "./data";
+import { post } from "./api/transport";
 
 type Review = {
   settings: {

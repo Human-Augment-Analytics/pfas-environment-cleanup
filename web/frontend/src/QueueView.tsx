@@ -1,67 +1,62 @@
-import { useEffect, useState } from "react";
-import { Batch, BatchRequest, QueueData, post } from "./data";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { get } from "./api/transport";
+import { Batch, BatchRequest, QueueData } from "./data";
+import { post } from "./api/transport";
 import { BatchControls } from "./BatchControls";
 import { AllocationView } from "./AllocationView";
 import { ComputeChain } from "./ComputeChain";
 
-export function QueueView() {
-  const [data, setData] = useState<QueueData | null>(null);
+const queueKey = ["queue"] as const;
+
+export function QueueView(): JSX.Element {
+  const client = useQueryClient();
+  const queue = useQuery({
+    queryKey: queueKey,
+    queryFn: ({ signal }) => get<QueueData>("queue", signal),
+    retry: false,
+  });
+  const data = queue.data;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [pending, setPending] = useState<string | null>(null);
   const [retry, setRetry] = useState<BatchRequest | null>(null);
   const [logs, setLogs] = useState<Record<string, string> | null>(null);
   const [jobPage, setJobPage] = useState(0);
   const [batchPage, setBatchPage] = useState(0);
-  const [concurrency, setConcurrency] = useState("1"),
-    [memory, setMemory] = useState("8"),
-    [cpus, setCPUs] = useState("4");
-  async function load() {
+  const [concurrencyDraft, setConcurrency] = useState<string>();
+  const [memoryDraft, setMemory] = useState<string>();
+  const [cpusDraft, setCPUs] = useState<string>();
+  const concurrency =
+    concurrencyDraft ?? String(data?.settings.concurrency ?? 1);
+  const memory =
+    memoryDraft ?? String((data?.settings.memory_bytes ?? 0) / 1024 ** 3);
+  const cpus = cpusDraft ?? String(data?.settings.cpus ?? 4);
+  const load = (): Promise<void> =>
+    client.invalidateQueries({ queryKey: queueKey });
+
+  const mutation = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) =>
+      post<{ canceled_count?: number }>(path, body),
+    retry: false,
+    onSettled: load,
+  });
+  const pending = mutation.isPending ? mutation.variables.path : null;
+  async function mutate(
+    path: string,
+    body?: unknown,
+    message = "",
+  ): Promise<void> {
+    setError("");
+    setNotice("");
     try {
-      const r = await fetch("/api/queue");
-      if (!r.ok) throw Error("Cannot load queue");
-      const result: QueueData = await r.json();
-      setData(result);
-      return result;
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-  useEffect(() => {
-    let alive = true;
-    void load().then((result) => {
-      if (result && alive) {
-        setConcurrency(String(result.settings.concurrency));
-        setMemory(String(result.settings.memory_bytes / 1024 ** 3));
-        setCPUs(String(result.settings.cpus));
-      }
-    });
-    const refresh = () => {
-      if (!document.hidden) void load();
-    };
-    window.addEventListener("focus", refresh);
-    return () => {
-      alive = false;
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
-  async function mutate(path: string, body?: unknown, message = "") {
-    try {
-      setError("");
-      setNotice("");
-      setPending(path);
-      const result = await post<{ canceled_count?: number }>(path, body);
+      const result = await mutation.mutateAsync({ path, body });
       setNotice(
         path === "queue/clear"
           ? `Canceled ${result.canceled_count} queued jobs. Running jobs continue.`
           : message,
       );
-      await load();
-    } catch (e) {
-      setError(String(e));
-      await load();
-    } finally {
-      setPending(null);
+    } catch (failure) {
+      setError(String(failure));
     }
   }
   async function retryBatch(id: string) {
@@ -74,7 +69,12 @@ export function QueueView() {
       setError(String(e));
     }
   }
-  if (!data) return <p>Loading queue… {error}</p>;
+  if (!data)
+    return (
+      <p role={queue.error ? "alert" : "status"}>
+        {queue.error?.message ?? "Loading queue…"}
+      </p>
+    );
   const active = data.tasks.filter((t) =>
     ["running", "queued"].includes(t.status),
   );

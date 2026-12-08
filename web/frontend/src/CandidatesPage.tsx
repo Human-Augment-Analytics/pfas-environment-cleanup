@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
-import { post } from "./data";
+import { useMemo } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { post } from "./api/transport";
 import type { Action, Data, Task } from "./data";
 import type { Filter } from "./filters";
-import { useRead } from "./readModel";
+import { liveReadKey, useRead } from "./readModel";
 import { AdvancedSearch } from "./AdvancedSearch";
 import { CandidateBrowser } from "./CandidateBrowser";
 import { withTaskFields } from "./candidateResults";
@@ -58,24 +60,27 @@ export default function CandidatesPage({
   ) => void;
   advanced: boolean;
 }) {
-  const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const { value: index, error } = useRead<CandidateIndex>(
-    "candidates",
-    revision,
-  );
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const resource = "candidates";
+  const { value: index, error } = useRead<CandidateIndex>(resource);
   const value = useMemo(() => index && expandIndex(index), [index]);
-  async function action(path: string, body?: Action) {
-    setBusy(true);
+  const refresh = (): Promise<void> =>
+    client.invalidateQueries({ queryKey: liveReadKey(resource) });
+  const mutation = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: Action }) =>
+      post(path, body),
+    onSuccess: refresh,
+    retry: false,
+  });
+  const message =
+    mutation.error?.message ??
+    (mutation.isSuccess ? "Request accepted. Follow progress in Jobs." : "");
+  async function action(path: string, body?: Action): Promise<void> {
     try {
-      await post(path, body);
-      setRevision((previous) => previous + 1);
-      setMessage("Request accepted. Follow progress in Jobs.");
-    } catch (failure) {
-      setMessage(String(failure));
-    } finally {
-      setBusy(false);
+      await mutation.mutateAsync({ path, body });
+    } catch {
+      // The browser shows the mutation error beside its controls.
     }
   }
   if (!value)
@@ -91,7 +96,7 @@ export default function CandidatesPage({
         filters={filters}
         apply={(next) => {
           setFilters(next);
-          location.hash = "/candidates";
+          void navigate({ to: "/candidates" });
         }}
       />
     );
@@ -103,7 +108,7 @@ export default function CandidatesPage({
         <a href="#/candidates/tfa">TFA reference</a>
         {" · "}
         {value.mode === "live" && (
-          <button onClick={() => setRevision((previous) => previous + 1)}>
+          <button onClick={() => void refresh()}>
             Refresh candidate status
           </button>
         )}
@@ -111,7 +116,7 @@ export default function CandidatesPage({
       {message && <p role="status">{message}</p>}
       <CandidateBrowser
         data={value}
-        busy={busy}
+        busy={mutation.isPending}
         action={action}
         filters={filters}
         clearFilters={() => setFilters([])}

@@ -102,3 +102,13 @@ Updated 2026-12-01 during the dashboard redesign:
   poses. Keep the molecular path independent of QE conversion and execution.
 - Preserve filtered-out candidate selections and require explicit confirmation
   of the eligible candidate set before publishing a reviewed workflow group.
+
+Updated during the frontend modernization:
+
+- Add generated OpenAPI types with the corresponding Query migration.
+- Keep AG Grid lazy, use semantic theme tokens and feature CSS Modules, and
+  keep light mode as the default with System and Dark available.
+- Use native controls or individual accessible primitives. Make unavailable
+  choices visible and link backend-supplied explanations to Environment.
+- Document architecture conventions and record handwritten size, build size,
+  performance, and desktop and narrow visual verification.

@@ -1,6 +1,7 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { Candidate, Data, InputVersion } from "./data";
-import { post } from "./data";
+import { post } from "./api/transport";
 import { useRead } from "./readModel";
 import { WorkflowPanel } from "./WorkflowPanel";
 import { RunControls } from "./RunControls";
@@ -19,6 +20,7 @@ export default function SimulationsPage({
   params: URLSearchParams;
   selected: Set<string>;
 }) {
+  const navigate = useNavigate();
   const requested = params.get("candidate") ?? "";
   const benchmark = params.get("benchmark") === "pf4";
   const selection = params.has("selection") ? [...selected] : [];
@@ -96,11 +98,7 @@ export default function SimulationsPage({
         data?.calculation_presets &&
         data.calculation_catalog &&
         (!candidate && selection.length > 1 ? (
-          <BulkWorkflow
-            ids={selection}
-            presets={data.calculation_presets}
-            catalog={data.calculation_catalog}
-          />
+          <BulkWorkflow ids={selection} presets={data.calculation_presets} />
         ) : (
           valid && (
             <WorkflowPanel
@@ -112,21 +110,25 @@ export default function SimulationsPage({
             />
           )
         ))}
-      {type === STANDALONE && valid && data?.queue?.engines && (
-        <MolecularControls
-          key={candidate}
-          candidate={candidate}
-          inventory={data.queue.engines}
-          action={action}
-        />
-      )}
+      {type === STANDALONE &&
+        valid &&
+        data?.queue?.engines &&
+        data.calculation_catalog && (
+          <MolecularControls
+            key={candidate}
+            candidate={candidate}
+            inventory={data.queue.engines}
+            catalog={data.calculation_catalog}
+            action={action}
+          />
+        )}
       {type === PERIODIC &&
         (selection.length > 1 && !candidate ? (
           <BatchControls
             ids={selection}
             runtimes={runtimes}
             onQueued={() => {
-              location.hash = "/jobs?tab=queue";
+              void navigate({ to: "/jobs", search: { tab: "queue" } });
             }}
           />
         ) : (

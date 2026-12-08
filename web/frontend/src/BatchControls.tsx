@@ -2,12 +2,12 @@ import type { ReactElement } from "react";
 import * as execution from "./execution";
 import { useEffect, useState } from "react";
 import {
-  post,
   BatchRequest,
   BatchPreview,
   RuntimeInfo,
   SchedulerSettings,
 } from "./data";
+import { post } from "./api/transport";
 import { SlurmSettings } from "./SlurmSettings";
 import { SlurmExportControls } from "./SlurmExportControls";
 

@@ -1,5 +1,10 @@
-import { useEffect, useState } from "react";
-import { post } from "./data";
+import { useNavigate } from "@tanstack/react-router";
+import { WorkflowReview } from "./features/simulations/WorkflowReview";
+import { CapabilityHelp } from "./features/environment/CapabilityHelp";
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { liveReadKey, useRead } from "./readModel";
+import { post } from "./api/transport";
 import { WorkflowComparison } from "./WorkflowComparison";
 import * as workflow from "./workflowData";
 
@@ -9,103 +14,6 @@ function atomMap(value: string): number[] {
     .split(/[\s,]+/)
     .filter(Boolean)
     .map(Number);
-}
-
-export function WorkflowReview({
-  preview,
-  submit,
-}: {
-  preview: workflow.Review;
-  submit?: () => void;
-}) {
-  return (
-    <section>
-      <h4>Reviewed inputs</h4>
-      {preview.system && (
-        <p>
-          {preview.system} · {preview.legs.length} jobs
-        </p>
-      )}
-      {preview.geometry_hash && (
-        <details>
-          <summary>Starting pose and spin</summary>
-          <p>
-            SHA-256 <code>{preview.geometry_hash}</code>
-          </p>
-          {Object.entries(preview.spins ?? {}).map(([leg, spin]) => (
-            <p key={leg}>
-              {leg} · charge {spin.charge} · multiplicity {spin.multiplicity}
-            </p>
-          ))}
-          {preview.starting_pose && (
-            <pre>{JSON.stringify(preview.starting_pose, null, 2)}</pre>
-          )}
-        </details>
-      )}
-      {preview.energy_methods?.length > 0 && (
-        <p>
-          Energy protocols ·{" "}
-          {preview.energy_methods
-            .map((method) => workflow.protocolName(method.preset))
-            .join(", ")}
-        </p>
-      )}
-      {preview.estimated_compute_seconds != null && (
-        <p>
-          Estimated compute elapsed{" "}
-          {preview.estimated_compute_seconds.toFixed(2)} s · concurrency{" "}
-          {preview.concurrency}
-        </p>
-      )}
-      {preview.legs.map((leg) => (
-        <details key={leg.key}>
-          <summary>
-            {leg.label ?? leg.key} · {leg.target} · {leg.estimate.status}
-          </summary>
-          <p>
-            {leg.resources.cpus} CPU ·{" "}
-            {(leg.resources.memory_bytes / 1024 ** 3).toFixed(2)} GiB reserved ·{" "}
-            {leg.resources.timeout ?? "No"} timeout (s)
-            {!leg.resources.hard_memory_limit &&
-              " · native RAM reservation is advisory"}
-          </p>
-          {Object.entries(leg.estimate).map(
-            ([name, value]) =>
-              value &&
-              typeof value === "object" && (
-                <p key={name}>
-                  {name} median {value.median.toPrecision(4)} · range{" "}
-                  {value.minimum.toPrecision(4)}–{value.maximum.toPrecision(4)}{" "}
-                  · {value.count} attempts
-                </p>
-              ),
-          )}
-          {leg.estimate.memory_scope && (
-            <p>Memory scope {leg.estimate.memory_scope}</p>
-          )}
-          <pre>{JSON.stringify(leg.resolved_settings, null, 2)}</pre>
-          <pre>{leg.command.join(" ")}</pre>
-          <pre>{leg.input}</pre>
-          <p>
-            Settings SHA-256 <code>{leg.settings_hash}</code>
-          </p>
-          {leg.input_hash && (
-            <p>
-              Input SHA-256 <code>{leg.input_hash}</code>
-            </p>
-          )}
-          {leg.runtime_evidence && <p>{leg.runtime_evidence}</p>}
-          {Object.entries(leg.engine_inputs ?? {}).map(([name, text]) => (
-            <details key={name}>
-              <summary>{name}</summary>
-              <pre>{text}</pre>
-            </details>
-          ))}
-        </details>
-      ))}
-      {submit && <button onClick={submit}>Submit reviewed workflow</button>}
-    </section>
-  );
 }
 
 function defaultMethod(preset: string): workflow.Method {
@@ -190,35 +98,6 @@ function MethodFields({
   );
 }
 
-export function CapabilityCatalog({ catalog }: { catalog: workflow.Catalog }) {
-  return (
-    <details>
-      <summary>Calculation capabilities</summary>
-      {Object.entries(catalog).map(([target, entries]) => (
-        <div key={target}>
-          <h4>{target}</h4>
-          <ul>
-            {Object.entries(entries).map(([engine, info]) => (
-              <li key={engine}>
-                {engine} ·{" "}
-                {info.available ? "Runtime available" : "Unavailable"} ·
-                implemented {info.implemented_operations.join(", ")}
-                {info.available && info.operations?.length
-                  ? ` · verified ${info.operations.join(", ")}`
-                  : ""}
-                {info.bounded_search_smoke_evidence &&
-                  ` · ${info.bounded_search_smoke_evidence}`}
-                {info.smoke_evidence && ` · ${info.smoke_evidence}`}
-                {!info.available && info.message && ` · ${info.message}`}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </details>
-  );
-}
-
 export function WorkflowPanel({
   candidate,
   presets,
@@ -258,76 +137,30 @@ export function WorkflowPanel({
   );
   const [methods, setMethods] = useState<Record<string, workflow.Method>>({});
   const [preview, setPreview] = useState<workflow.Review | null>(null);
-  const [ids, setIds] = useState<string[]>(
-    initialWorkflow ? [initialWorkflow] : [],
+  const [selection, select] = useState(initialWorkflow);
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const savedPath = `${workflow.workflowPath}?candidate=${encodeURIComponent(candidate)}`;
+  const saved = useRead<string[]>(
+    monitor && !initialWorkflow ? savedPath : null,
   );
-  const [selected, select] = useState(initialWorkflow);
-  const [result, setResult] = useState<workflow.Workflow | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!monitor || initialWorkflow) return;
-    let current = true;
-    void workflow
-      .get<string[]>(
-        `${workflow.workflowPath}?candidate=${encodeURIComponent(candidate)}`,
-      )
-      .then((saved) => {
-        if (current) {
-          setIds(saved);
-          select(saved[0] ?? "");
-        }
-      })
-      .catch((failure) => {
-        if (current) setError(String(failure));
-      });
-    return () => {
-      current = false;
-    };
-  }, [candidate, monitor, initialWorkflow]);
-
-  useEffect(() => {
-    if (!selected || !monitor) return;
-    let current = true;
-    let loading = false;
-    async function refresh() {
-      if (document.hidden || loading) return;
-      loading = true;
-      try {
-        const status = await workflow.get<workflow.Workflow>(
-          `${workflow.workflowPath}/${selected}`,
-        );
-        if (current) setResult(status);
-      } catch (failure) {
-        if (current) setError(String(failure));
-      } finally {
-        loading = false;
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (result?.elapsed_seconds == null) void refresh();
-    }, workflow.pollMilliseconds);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      current = false;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [selected, monitor, result?.elapsed_seconds]);
-
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-    } catch (failure) {
-      setError(String(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const selected = selection || saved.value?.[0] || "";
+  const selectedPath = `${workflow.workflowPath}/${selected}`;
+  const ids = [...new Set([selected, ...(saved.value ?? [])].filter(Boolean))];
+  const status = useRead<workflow.Workflow>(
+    selected && monitor ? selectedPath : null,
+    0,
+    (result) =>
+      result?.elapsed_seconds == null ? workflow.pollMilliseconds : false,
+  );
+  const result = status.value;
+  const operation = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    retry: false,
+  });
+  const busy = operation.isPending;
+  const error = operation.error?.message ?? status.error ?? saved.error;
+  const run = operation.mutate;
 
   const pose = objective === workflow.poseScreen;
   const conformer = objective === workflow.conformerSearch;
@@ -335,20 +168,16 @@ export function WorkflowPanel({
   const candidateSystem = !benchmark && !useCustom;
   const optimize = pose || objective === workflow.relaxed;
   const local = catalog[workflow.localTarget];
-  const canOptimize =
-    local?.xtb?.available && local.xtb.operations?.includes("optimization");
-  const canSearch =
-    local?.crest?.available && local.crest.bounded_search_smoke_evidence;
+  const optimization = local?.xtb?.operation_status?.optimization;
+  const boundedSearch = local?.crest?.bounded_search_status;
   const energyPresets = Object.entries(presets)
     .filter(
-      ([, preset]) =>
-        preset.frozen_targets.includes(workflow.localTarget) &&
-        local?.[preset.engine]?.available &&
-        local[preset.engine].operations?.includes(preset.operation),
+      ([, preset]) => preset.availability?.[workflow.localTarget]?.available,
     )
     .map(([id]) => id);
 
-  async function prepare() {
+  async function prepare(): Promise<void> {
+    setPreview(null);
     const value = await post<workflow.StartingPose>(
       "simulations/starting-pose",
       { candidate, anion, guest: adsorbate.trim() || null },
@@ -371,7 +200,7 @@ export function WorkflowPanel({
     setProvenance(value.provenance);
   }
 
-  async function review() {
+  async function review(): Promise<void> {
     const geometry =
       useCustom || candidateSystem
         ? { xyz, host: atomMap(host), guest: atomMap(guest), spins }
@@ -407,18 +236,23 @@ export function WorkflowPanel({
     );
   }
 
-  async function submit() {
+  async function submit(): Promise<void> {
+    if (!preview) return;
     const response = await post<workflow.Workflow>(workflow.workflowPath, {
-      preview_id: preview?.preview_id,
+      preview_id: preview.preview_id,
     });
     setPreview(null);
-    setIds((saved) => [
-      response.id,
-      ...saved.filter((id) => id !== response.id),
-    ]);
+    const responsePath = `${workflow.workflowPath}/${response.id}`;
+    client.setQueryData(liveReadKey(responsePath), response);
     select(response.id);
-    setResult(response);
-    if (!monitor) location.hash = `/jobs?workflow=${response.id}`;
+    void client.invalidateQueries({ queryKey: liveReadKey(savedPath) });
+    void client.invalidateQueries({
+      predicate: ({ queryKey }) =>
+        ["overview", selectedPath].includes(String(queryKey[2])) ||
+        String(queryKey[2]).startsWith("jobs?"),
+    });
+    if (!monitor)
+      await navigate({ to: "/jobs", search: { workflow: response.id } });
   }
 
   return (
@@ -452,17 +286,38 @@ export function WorkflowPanel({
               <option value={workflow.frozen}>
                 {workflow.objectives[workflow.frozen]}
               </option>
-              <option value={workflow.relaxed} disabled={!canOptimize}>
+              <option
+                value={workflow.relaxed}
+                disabled={!optimization?.available}
+              >
                 {workflow.objectives[workflow.relaxed]}
               </option>
-              <option value={workflow.poseScreen} disabled={!canOptimize}>
+              <option
+                value={workflow.poseScreen}
+                disabled={!optimization?.available}
+              >
                 {workflow.objectives[workflow.poseScreen]}
               </option>
-              <option value={workflow.conformerSearch} disabled={!canSearch}>
+              <option
+                value={workflow.conformerSearch}
+                disabled={!boundedSearch?.available}
+              >
                 {workflow.objectives[workflow.conformerSearch]}
               </option>
             </select>
           </label>
+          <CapabilityHelp
+            target={workflow.localTarget}
+            engine="xtb"
+            status={optimization}
+            label="Geometry optimization"
+          />
+          <CapabilityHelp
+            target={workflow.localTarget}
+            engine="crest"
+            status={boundedSearch}
+            label="Bounded conformer search"
+          />
           <label>
             Complex{" "}
             <select
@@ -635,7 +490,6 @@ export function WorkflowPanel({
           {!conformer &&
             Object.entries(presets).map(([id, preset]) => {
               const enabled = energyPresets.includes(id);
-              if (!enabled) return null;
               return (
                 <div key={id}>
                   <label>
@@ -656,7 +510,13 @@ export function WorkflowPanel({
                         ? "PySCF PBE/3-21G"
                         : preset.engine}
                   </label>
-                  {methods[id] && (
+                  <CapabilityHelp
+                    target={workflow.localTarget}
+                    engine={preset.engine}
+                    status={preset.availability?.[workflow.localTarget]}
+                    label={id}
+                  />
+                  {enabled && methods[id] && (
                     <MethodFields
                       method={methods[id]}
                       change={(value) =>
@@ -693,7 +553,6 @@ export function WorkflowPanel({
             value={selected}
             onChange={(event) => {
               setPreview(null);
-              setResult(null);
               select(event.target.value);
             }}
           >
@@ -712,7 +571,6 @@ export function WorkflowPanel({
             busy={busy}
             select={(id) => {
               setPreview(null);
-              setResult(null);
               select(id);
             }}
             advance={(method, poses) =>
@@ -739,7 +597,12 @@ export function WorkflowPanel({
           <WorkflowComparison
             result={result}
             cancel={(id) =>
-              void run(() => post(`tasks/${id}/stop`).then(() => undefined))
+              run(async () => {
+                await post(`tasks/${id}/stop`);
+                await client.invalidateQueries({
+                  queryKey: liveReadKey(selectedPath),
+                });
+              })
             }
           />
         </>
