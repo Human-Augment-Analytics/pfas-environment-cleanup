@@ -433,6 +433,22 @@ Use `bounded_search_smoke_evidence` in the local CREST entry for the bounded
 search. CREST also needs its xTB dependency on the runtime PATH. Runtime
 evidence applies to the configured target and installed executable.
 
+For a container-backed molecular installation, add `image = "/path/to/engine.sif"`
+to the same target and engine entry. Set `executable` to its absolute path
+inside the image. Set `launcher` to the host Apptainer path when it is not
+on the dashboard host's PATH. CP2K basis/potential files and the CENSO INI
+are staged from the host for either runtime. CENSO paths in that INI refer
+to executables in the selected runtime. The legacy molecular runtime
+selector uses the target's configured installation. An explicit Apptainer
+request requires an image-backed entry. Local molecular memory reservations
+are advisory. Slurm enforces its normal allocation limits.
+
+Each new calculation archives a `calculation.json` manifest, native
+inputs and checksums. Use `bash replay.sh` in the calculation folder with
+the recorded runtime to reproduce the scientific launch. The Job artifacts
+also expose the submitted Slurm script. See the
+[engine architecture and replay notes](../docs/engine-architecture.md).
+
 ### Review, submission, and accounting
 
 - `POST /api/workflows/preview` returns a review ID. `POST /api/workflows`

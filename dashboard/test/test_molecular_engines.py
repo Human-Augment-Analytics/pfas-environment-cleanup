@@ -371,3 +371,174 @@ def test_censo_prepares_ensemble_and_worker_settings(
         "-u",
         "0",
     ]
+
+
+def test_xtb_native_input_survives_both_execution_paths(
+    molecular_manager: Manager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = molecular_manager
+    driver = tmp_path / "xtb"
+    launched = tmp_path / "launched"
+    driver.write_text(
+        "#!/bin/bash\n"
+        'test -f "$1" || exit 1\n'
+        f"touch {launched}\n"
+        "echo 'convergence criteria satisfied'\n"
+        "echo '| TOTAL ENERGY -76.1 Eh'\n"
+        "echo 'normal termination of xtb' >&2\n"
+    )
+    driver.chmod(0o755)
+    settings = tmp_path / "xtb.toml"
+    entry = (
+        f"executable = '{driver}'\nversion = 'fixture'\nsmoke_evidence = 'fixture'\n"
+    )
+    settings.write_text(f"[local.xtb]\n{entry}[slurm.xtb]\n{entry}")
+    monkeypatch.setenv(engines.RUNTIME_CONFIG_ENV, str(settings))
+
+    tasks = []
+    for target in ("local", "slurm"):
+        request = task_request(target)
+        request["chemistry"] = water_request() | {"engine": Engine.XTB}
+        preview = manager.preview_molecular_action(request)
+        request.update(
+            preview_id=preview["preview_id"], expected_hash=preview["input_hash"]
+        )
+        tasks.append(cast(models.TaskRecord, manager.queue_request(request)))
+
+    local, slurm = tasks
+    script = write_direct_job(
+        [slurm], manager.config, manager.runtimes, manager.config.artifacts
+    )
+    assert not launched.exists()
+    assert local["input_hash"] == slurm["input_hash"]
+    assert local["chemistry"]["file_hashes"] == slurm["chemistry"]["file_hashes"]
+    assert local["command"] == slurm["command"]
+    manager.run(local)
+    assert manager.store.get(local["id"])["scientific_result"]["accepted"]
+    subprocess.run(["bash", str(script)], check=True, timeout=5)
+    result = read_result(
+        slurm, manager.config.artifacts / slurm["id"], execution.SlurmState.COMPLETED
+    )
+    assert result["scientific_result"]["accepted"]
+
+
+def test_adapter_prepares_cp2k_without_a_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Native input generation declares logical data dependencies only."""
+    from dashboard.core.chemistry.engine_adapters import base, cp2k
+
+    monkeypatch.delenv(engines.RUNTIME_CONFIG_ENV, raising=False)
+    calculation = base.Calculation.from_request(water_request(), 1)
+    spec = cp2k.prepare(calculation)
+    assert spec.command.argv() == ("cp2k", "-i", execution.INPUT_FILE)
+    assert {dependency.destination for dependency in spec.dependencies} == {
+        cp2k.BASIS_FILE,
+        cp2k.POTENTIAL_FILE,
+    }
+    assert "PERIODIC NONE" in spec.input_text
+
+
+def test_prepared_pyscf_replays_without_dashboard(
+    molecular_manager: Manager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replay the archived kernel with an isolated interpreter outside the project."""
+    from dashboard.core.chemistry.engine_adapters import pyscf
+    from dashboard.core.jobs import reproducibility
+
+    settings = tmp_path / "pyscf.toml"
+    settings.write_text(
+        f"[local.pyscf]\nexecutable = '{sys.executable}'\n"
+        f"version = '{pyscf_point.VERSION}'\nsmoke_evidence = 'fixture'\n"
+    )
+    monkeypatch.setenv(engines.RUNTIME_CONFIG_ENV, str(settings))
+    manager = molecular_manager
+    request = task_request("local")
+    request["chemistry"] = water_request() | {"engine": Engine.PYSCF}
+    preview = manager.preview_molecular_action(request)
+    request.update(
+        preview_id=preview["preview_id"], expected_hash=preview["input_hash"]
+    )
+    task = manager.queue_request(request)
+    directory = manager.config.artifacts / task["id"]
+    manifest = json.loads((directory / reproducibility.MANIFEST_FILE).read_text())
+    driver = directory / pyscf.DRIVER_FILE
+    assert manifest["input_sha256"][driver.name] == engines.checksum(driver.read_text())
+    assert manifest["argv"][-2:] == ["-I", driver.name]
+    assert "from dashboard" not in driver.read_text()
+
+    # Completing the input validation and reaching the optional package import
+    # in isolated Python proves the runner has no dashboard import dependency.
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(driver)],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    assert "No module named 'pyscf'" in result.stderr
+    driver.write_text("raise RuntimeError('must not execute')\n")
+    result = subprocess.run(
+        ["bash", str(directory / reproducibility.REPLAY_FILE)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    assert result.returncode != 0
+    assert f"{driver.name}: FAILED" in result.stdout
+    assert "must not execute" not in result.stderr
+
+
+def test_container_identity_is_archived_and_checked_before_launch(
+    molecular_manager: Manager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate runtime resolution and the replay guard using a fixture launcher."""
+    from dashboard.core.jobs import reproducibility
+
+    image = tmp_path / "fixture image.sif"
+    image.write_text("reviewed image fixture")
+    marker = tmp_path / "launcher-arguments"
+    launcher = tmp_path / "fixture apptainer"
+    launcher.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {marker}\n')
+    launcher.chmod(0o755)
+    config = tmp_path / "container.toml"
+    config.write_text(
+        f"[local.xtb]\nimage = '{image}'\nlauncher = '{launcher}'\n"
+        "executable = '/opt/bin/xtb'\nversion = 'fixture'\nsmoke_evidence = 'fixture'\n"
+    )
+    monkeypatch.setenv(engines.RUNTIME_CONFIG_ENV, str(config))
+    manager = molecular_manager
+    request = task_request("local")
+    request["chemistry"] = water_request() | {"engine": Engine.XTB}
+    request["runtime"] = execution.Runtime.APPTAINER
+    preview = manager.preview_molecular_action(request)
+    request.update(
+        preview_id=preview["preview_id"], expected_hash=preview["input_hash"]
+    )
+    task = manager.queue_request(request)
+    assert not marker.exists()
+    directory = manager.config.artifacts / task["id"]
+    manifest = json.loads((directory / reproducibility.MANIFEST_FILE).read_text())
+    installation = manifest["chemistry"]["runtime_installation"]
+    assert installation["image_sha256"] == engines.checksum(image.read_text())
+    replay = ["bash", str(directory / reproducibility.REPLAY_FILE)]
+    subprocess.run(replay, cwd=tmp_path, check=True, capture_output=True, timeout=5)
+    arguments = marker.read_text().splitlines()
+    assert f"{directory}:/work" in arguments
+    assert arguments[arguments.index(str(image)) + 1] == "/opt/bin/xtb"
+
+    marker.unlink()
+    image.write_text("changed image")
+    result = subprocess.run(
+        replay, capture_output=True, text=True, check=False, timeout=5
+    )
+    assert result.returncode != 0
+    assert "container image changed" in result.stderr
+    assert not marker.exists()

@@ -12,6 +12,8 @@ from pathlib import Path
 
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
+from dashboard.core.backends.local import execute, tail
+from dashboard.core.backends.specs import CommandSpec
 from dashboard.core.chemistry import (
     calculations,
     engine_results,
@@ -19,14 +21,15 @@ from dashboard.core.chemistry import (
     interaction,
     optimization,
 )
-from dashboard.core.chemistry.inputs import discover, dry_input, validate_references
-from dashboard.core.chemistry.preparation import digest, pseudo_names
+from dashboard.core.chemistry.engine_adapters import quantum_espresso
+from dashboard.core.chemistry.inputs import discover
+from dashboard.core.chemistry.preparation import digest
 from dashboard.core.chemistry.results import read_calculation_result, write_entrypoint
 from dashboard.core.config import Config
-from dashboard.core.jobs import measurements, workflow_models
+from dashboard.core.jobs import measurements, reproducibility, workflow_models
 from dashboard.core.jobs.batches import Batches, validate_positive
 from dashboard.core.jobs.persistence import Store, now
-from dashboard.core.jobs.processes import execute, tail
+from dashboard.core.runtimes import apptainer, mpi
 from dashboard.core.runtimes.cpu import compute_cpus
 from dashboard.core.runtimes.local import Runtimes, memory_ceiling
 from dashboard.core.slurm.chaining import Chain
@@ -312,18 +315,24 @@ class Manager:
         validate_review: bool = True,
     ) -> dict:
         chemistry = request.get("chemistry")
-        if chemistry is None or request["runtime"] != execution.Runtime.NATIVE:
-            raise ValueError(
-                "Molecular jobs require chemistry settings and a native runtime"
-            )
+        if chemistry is None:
+            raise ValueError("Molecular jobs require chemistry settings")
         if request["input_id"] is not None or request["system"] != "candidate":
             raise ValueError(
                 "Molecular jobs use explicit XYZ attached to the candidate"
             )
 
         job = engines.prepare(chemistry, request["target"], request["processes"])
+        installation = job.chemistry["runtime_installation"]
+        if (
+            request["runtime"] == execution.Runtime.APPTAINER
+            and installation["kind"] != execution.Runtime.APPTAINER
+        ):
+            raise ValueError(
+                "No Apptainer installation is configured for this engine and target"
+            )
         resources = self.resources(
-            request["runtime"],
+            execution.Runtime.NATIVE,
             request["processes"],
             request["memory_gib"],
             request["timeout"],
@@ -341,6 +350,10 @@ class Manager:
             "resources": resources,
         }
         self.molecular_scheduler_settings(request, result)
+        if request["target"] == execution.ExecutionMode.SLURM:
+            result["slurm_script"] = reproducibility.inspect_slurm(
+                job.command, request["timeout"]
+            )
         if issue_token:
             self.issue_preview(self.request_specification(request), result)
         else:
@@ -407,7 +420,7 @@ class Manager:
         return cache[key]
 
     def input_pseudopotentials(self, text: str, cache: dict | None) -> dict[str, str]:
-        names = pseudo_names(text)
+        names = quantum_espresso.pseudopotentials(text)
         missing = [name for name in names if not (self.config.pseudos / name).is_file()]
         if missing:
             raise ValueError("Missing pseudopotentials: " + ", ".join(missing))
@@ -431,8 +444,9 @@ class Manager:
         text = source.decode()
         if input_id and input_id.startswith(optimization.CONTINUATION_PREFIX):
             text = optimization.continuation(path.parent)
-        validate_references(text)
-        executed = dry_input(text) if kind == "estimate_ram" else text
+        executed = quantum_espresso.prepare_deck(
+            text, dry_run=kind == execution.TaskKind.ESTIMATE_RAM
+        )
         executed_hash = hashlib.sha256(executed.encode()).hexdigest()
         # Keep the response's provenance fields together; all validation is above.
         return {
@@ -446,32 +460,28 @@ class Manager:
             "pseudopotentials": self.input_pseudopotentials(executed, cache),
         }
 
-    def native_slurm_command(self, pw: str, processes: int) -> list[str]:
-        return [
-            self.executable(execution.SRUN_COMMAND),
-            f"--ntasks={processes}",
-            "--cpus-per-task=1",
-            "--exact",
-            "--cpu-bind=cores",
-            "--",
-            pw,
-            "-in",
-            "input.in",
-        ]
-
     def qe_command(self, runtime: str, target: str, processes: int) -> list[str]:
-        pw = "pw.x" if runtime == "apptainer" else self.executable(self.config.pw)
-        # Container MPI stays inside the image; native MPI uses a Slurm step.
-        if runtime == "apptainer" and (target == "slurm" or self.config.allocation):
-            from dashboard.core.slurm.export import mpi_command
-
-            return [*mpi_command(processes), pw, "-in", "input.in"]
-        if target == "slurm" and processes > 1:
-            return self.native_slurm_command(pw, processes)
+        """Resolve the native pw.x command and apply the target's rank launcher."""
+        program = quantum_espresso.command()
+        if runtime == execution.Runtime.NATIVE:
+            program = CommandSpec(self.executable(self.config.pw), program.arguments)
+        # Open MPI runs inside the image; native Slurm MPI uses an allocation step.
+        if runtime == execution.Runtime.APPTAINER and (
+            target == execution.ExecutionMode.SLURM or self.config.allocation
+        ):
+            return [*mpi.isolated_openmpi(processes), *program.argv()]
         if processes == 1:
-            return [pw, "-in", "input.in"]
-        mpi = "mpirun" if runtime == "apptainer" else self.executable(self.config.mpi)
-        return [mpi, "-np", str(processes), pw, "-in", "input.in"]
+            return list(program.argv())
+        if target == execution.ExecutionMode.SLURM:
+            return mpi.slurm_step(
+                self.executable(execution.SRUN_COMMAND), processes, program
+            )
+        launcher = (
+            "mpirun"
+            if runtime == execution.Runtime.APPTAINER
+            else self.executable(self.config.mpi)
+        )
+        return [launcher, "-np", str(processes), *program.argv()]
 
     def estimate_preview_memory(
         self,
@@ -604,8 +614,8 @@ class Manager:
             raise ValueError("Timeout must be positive")
         request = request.copy()
         if request["kind"] == execution.TaskKind.CHEMISTRY:
-            if request["runtime"] != execution.Runtime.NATIVE:
-                raise ValueError("Molecular adapters require a native runtime")
+            if request["runtime"] not in execution.Runtime:
+                raise ValueError("Unknown molecular runtime")
         elif request.get("chemistry") is not None:
             raise ValueError("Chemistry settings require a molecular task")
         elif request["kind"] not in execution.CALCULATION_KINDS:
@@ -662,14 +672,19 @@ class Manager:
         continuation_parent: str | None = None,
     ) -> dict:
         request = self.normalize_request(request)
+        molecular = request["kind"] == execution.TaskKind.CHEMISTRY
         resources = self.resources(
-            request["runtime"],
+            execution.Runtime.NATIVE if molecular else request["runtime"],
             request["processes"],
             request["memory_gib"],
             request["timeout"],
             request["target"],
         )
-        identity = self.runtime_identity(request["runtime"], request["target"])
+        identity = (
+            None
+            if molecular
+            else self.runtime_identity(request["runtime"], request["target"])
+        )
         # Serialize admission so duplicate detection and preview acceptance agree.
         with self.guard:
             existing = self.active_request(request)
@@ -798,9 +813,26 @@ class Manager:
             (directory / "Outputs").mkdir()
             self.copy_pseudopotentials(preview["pseudopotentials"], directory)
         preview.pop("geometry", None)
+        preview.pop("slurm_script", None)
         task.update(preview)
+        self.archive_calculation(task, directory)
         if preview_id:
             self.previews.pop(preview_id, None)
+
+    def archive_calculation(self, task: dict, directory: Path) -> None:
+        """Record a replayable recipe alongside staged calculation files."""
+        image = None
+        if (
+            "chemistry" not in task
+            and (path := self.config.image)
+            and task.get("image_hash")
+        ):
+            launcher = shutil.which(self.config.apptainer) or self.config.apptainer
+            image = apptainer.Image(path, task["image_hash"], Path(launcher))
+        for name in reproducibility.archive(task, directory, image):
+            task["artifacts"][name] = self.store.register(
+                task["id"] + "-" + name, directory / name
+            )
 
     def capture_engine_files(
         self, task: dict, inputs: dict[str, str], directory: Path
@@ -1167,7 +1199,7 @@ class Manager:
 
     def runtime_command(self, task: models.TaskRecord, directory: Path) -> list[str]:
         command = self.task_command(task, directory)
-        if task.get("runtime", "native") == "apptainer":
+        if "chemistry" not in task and task.get("runtime", "native") == "apptainer":
             if task["kind"] not in execution.CALCULATION_KINDS:
                 command[0] = "/opt/venv/bin/python"
             command = self.runtimes.wrap(
@@ -1213,20 +1245,21 @@ class Manager:
                 task["input_hash"], task["chemistry"]["file_hashes"], directory
             )
         command = self.runtime_command(task, directory)
-        self.register_entrypoint(task, directory, command)
 
         def usage(value: models.MemoryUsage) -> None:
             self.store.update(task["id"], usage=value)
 
         # Only workstation containers report a separate cgroup memory limit.
         container = (
-            task.get("runtime", "native") == "apptainer"
+            "chemistry" not in task
+            and task.get("runtime", "native") == "apptainer"
             and not self.config.allocation
             and task.get("target") != "slurm"
         )
         env = self.chem_env if task["kind"] not in execution.CALCULATION_KINDS else None
         if task.get("measurement_descriptor"):
             command = measurements.timed_command(command)
+        self.register_entrypoint(task, directory, command)
         code, status, error = execute(
             command,
             directory,
@@ -1244,7 +1277,7 @@ class Manager:
 
     def finish_attempt(self, task_id: str, directory: Path) -> None:
         artifacts = {}
-        names = execution.LOCAL_ARTIFACT_FILES
+        names = execution.LOCAL_ARTIFACT_FILES + reproducibility.ARCHIVE_FILES
         if "chemistry" in self.store.get(task_id):
             names += engines.INPUT_SIDECARS + engine_results.OUTPUT_FILES
         for name in names:

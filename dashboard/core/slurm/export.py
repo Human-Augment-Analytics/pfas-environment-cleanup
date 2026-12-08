@@ -11,8 +11,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard, Unpack
 
 from dashboard.core import execution, models
-from dashboard.core.chemistry import engines
+from dashboard.core.backends import slurm as slurm_backend
+from dashboard.core.backends.specs import CommandSpec, RunnableJob
+from dashboard.core.chemistry.engine_adapters import quantum_espresso
 from dashboard.core.chemistry.results import write_entrypoint
+from dashboard.core.jobs import reproducibility
+from dashboard.core.runtimes import mpi
 
 if TYPE_CHECKING:
     from dashboard.core.config import Config
@@ -145,10 +149,8 @@ def export_input(
             "apptainer",
             "exec",
             "chemistry.sif",
-            *mpi_command(processes),
-            "pw.x",
-            "-in",
-            "input.in",
+            *mpi.isolated_openmpi(processes),
+            *quantum_espresso.command().argv(),
         ],
     }
 
@@ -256,28 +258,6 @@ def estimate_memory(
     )
 
 
-def mpi_command(processes: int) -> list[str]:
-    # The image contains Open MPI 4. One container runs on one allocated node;
-    # isolated launching prevents MPI from trying to invoke host Slurm binaries.
-    return (
-        []
-        if processes == 1
-        else [
-            "mpirun",
-            "--mca",
-            "plm",
-            "isolated",
-            "--mca",
-            "ras",
-            "^slurm",
-            "--bind-to",
-            "none",
-            "-np",
-            str(processes),
-        ]
-    )
-
-
 RUN_SCRIPT = """#!/bin/bash
 set -euo pipefail
 image=$1
@@ -287,7 +267,7 @@ cd -- "$run_dir"
 mkdir -p Outputs
 exec apptainer exec --cleanenv --bind "$batch_root:$batch_root" --pwd "$run_dir" \\
     --env OMP_NUM_THREADS=1,OPENBLAS_NUM_THREADS=1,MKL_NUM_THREADS=1 \\
-    "$image" {command} pw.x -in input.in > pw.out 2> pw.err
+    "$image" {command} > pw.out 2> pw.err
 """
 
 
@@ -393,7 +373,15 @@ def write_export_files(
     write_file(
         archive,
         "run.sbatch",
-        RUN_SCRIPT.replace("{command}", shlex.join(mpi_command(settings["processes"]))),
+        RUN_SCRIPT.replace(
+            "{command}",
+            shlex.join(
+                (
+                    *mpi.isolated_openmpi(settings["processes"]),
+                    *quantum_espresso.command().argv(),
+                )
+            ),
+        ),
     )
     write_file(archive, "submit.sh", script)
     write_file(archive, "README.txt", EXPORT_README)
@@ -420,25 +408,6 @@ def bundle(
     return buffer.getvalue()
 
 
-DIRECT_ATTEMPT_SCRIPT = r"""run_attempt() (
-    cd -- "$1" || exit 1
-    duration=$2
-    shift 2
-    date -u +%Y-%m-%dT%H:%M:%SZ > {started}
-    if [ "$duration" != 0 ]; then
-        set -- timeout --signal=TERM --kill-after={kill_seconds} "$duration" "$@"
-    fi
-    if sha256sum --check {checksums} > {check_log} 2>&1; then
-        if "$@" > {stdout} 2> {stderr}; then code=0; else code=$?; fi
-    else
-        code={checksum_failure}
-    fi
-    printf '%s\n%s\n' "$code" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > {finished}.tmp
-    mv -- {finished}.tmp {finished}
-)
-"""
-
-
 def image_preflight(
     tasks: list[models.TaskRecord],
     config: "Config",
@@ -446,7 +415,9 @@ def image_preflight(
     directory: Path,
 ) -> list[str]:
     container_tasks = [
-        task for task in tasks if task["runtime"] == execution.Runtime.APPTAINER
+        task
+        for task in tasks
+        if "chemistry" not in task and task["runtime"] == execution.Runtime.APPTAINER
     ]
     if not container_tasks:
         return []
@@ -458,50 +429,20 @@ def image_preflight(
     return [f"sha256sum --check {shlex.quote(str(checksums))}"]
 
 
-def direct_attempt_template() -> str:
-    """Keep the shell template's filename substitution together for auditability."""
-    return DIRECT_ATTEMPT_SCRIPT.format(
-        started=execution.SLURM_STARTED_TEXT_FILE,
-        finished=execution.SLURM_FINISHED_FILE,
-        checksums=execution.SNAPSHOT_CHECKSUMS_FILE,
-        check_log=execution.SNAPSHOT_CHECK_LOG,
-        stdout=execution.STDOUT_LOG_FILE,
-        stderr=execution.STDERR_LOG_FILE,
-        kill_seconds=execution.TIMEOUT_KILL_SECONDS,
-        checksum_failure=execution.SNAPSHOT_CHECK_FAILED,
-    )
-
-
-def write_input_checksums(task: models.TaskRecord, directory: Path) -> None:
-    checksums = [f"{task['input_hash']}  {execution.INPUT_FILE}"]
-    checksums.extend(
-        f"{digest}  {execution.PSEUDOS_DIRECTORY}/{name}"
-        for name, digest in task["pseudopotentials"].items()
-    )
-    chemistry = task.get("chemistry")
-    if chemistry:
-        checksums.extend(
-            f"{digest}  {name}" for name, digest in chemistry["file_hashes"].items()
-        )
-    (directory / execution.SNAPSHOT_CHECKSUMS_FILE).write_text(
-        "\n".join(checksums) + "\n"
-    )
-
-
 def direct_attempt(
     task: models.TaskRecord, config: "Config", runtimes: "Runtimes"
-) -> str:
+) -> RunnableJob:
+    """Stage a dashboard snapshot and hand its generic launch to Slurm."""
     directory = config.artifacts / task["id"]
-    write_input_checksums(task, directory)
+    reproducibility.write_input_checksums(reproducibility.hashes(task), directory)
     command = task["command"]
     if "chemistry" in task:
-        command = engines.slurm_command(command)
+        command = slurm_backend.timed_command(command)
     elif task["runtime"] == execution.Runtime.APPTAINER:
         command = runtimes.allocation_command(command, directory)
     write_entrypoint(task, directory, command)
-    return (
-        shlex.join(["run_attempt", str(directory), str(task["timeout"] or 0), *command])
-        + "\n"
+    return RunnableJob(
+        CommandSpec(command[0], tuple(command[1:])), directory, task["timeout"]
     )
 
 
@@ -512,12 +453,13 @@ def write_direct_job(
     directory: Path,
 ) -> Path:
     """Write direct commands; the compute node needs no dashboard Python worker."""
-    header = ["#!/bin/bash", "set -euo pipefail"]
-    header.extend(f"export {name}=1" for name in execution.THREAD_ENV_VARS)
-    header.extend(image_preflight(tasks, config, runtimes, directory))
-    script = "\n".join(header) + "\n" + direct_attempt_template()
-    # Each check publishes its own result before the next selected check starts.
-    script += "".join(direct_attempt(task, config, runtimes) for task in tasks)
+    preflight = image_preflight(tasks, config, runtimes, directory)
+    attempts = [direct_attempt(task, config, runtimes) for task in tasks]
     output = directory / execution.SLURM_SCRIPT_FILE
+    script = slurm_backend.render(attempts, preflight, check_inputs=True)
     output.write_text(script)
+    # Molecular submissions are standalone allocations. Keep the exact batch
+    # script with their other replay artifacts as well as the scheduler record.
+    if len(tasks) == 1 and "chemistry" in tasks[0]:
+        (attempts[0].directory / execution.SLURM_SCRIPT_FILE).write_text(script)
     return output

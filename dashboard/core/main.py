@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dashboard.core import config as configuration
+from dashboard.core.backends.local import terminate
 from dashboard.core.config import Config
-from dashboard.core.jobs.processes import terminate
 from dashboard.core.snapshot import export
 
 

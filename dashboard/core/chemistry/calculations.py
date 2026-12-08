@@ -65,7 +65,7 @@ PRESETS = {
     CREST_PRESET: Preset(
         Engine.CREST,
         Operation.ENSEMBLE_SEARCH,
-        engines.CREST.QUICK_SETTINGS,
+        dict(engines.CREST.QUICK_SETTINGS),
     ),
     "molecular-dft-v1": Preset(
         Engine.PYSCF,
@@ -131,7 +131,7 @@ def operation_status(info: dict, operation: str, target_enabled: bool) -> Availa
 
 
 def bounded_search_status(info: dict, target_enabled: bool) -> Availability:
-    status = operation_status(info, engines.Operation.ENSEMBLE_SEARCH, target_enabled)
+    status = operation_status(info, Operation.ENSEMBLE_SEARCH, target_enabled)
     if status["available"] and not info.get(engines.CREST.QUICK_EVIDENCE_KEY):
         return {
             "available": False,

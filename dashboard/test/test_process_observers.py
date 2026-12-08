@@ -7,7 +7,7 @@ from threading import Event
 
 import pytest
 
-from dashboard.core import models
+from dashboard.core import execution, models
 from dashboard.core.jobs.processes import execute
 
 
@@ -34,3 +34,20 @@ def test_observer_failure_cleans_up_process_and_pipes(
     assert process.poll() is not None
     assert process.stdout is not None and process.stdout.closed
     assert process.stderr is not None and process.stderr.closed
+
+
+def test_slurm_render_runs_an_arbitrary_command(tmp_path: Path) -> None:
+    """Render a generic job without starting it, then run its script as Bash."""
+
+    from dashboard.core.backends import slurm
+    from dashboard.core.backends.specs import CommandSpec, RunnableJob
+
+    job = RunnableJob(
+        CommandSpec("/bin/printf", ("%s\n", "Argument with spaces")), tmp_path
+    )
+    script = slurm.render((job,))
+    assert not (tmp_path / execution.STDOUT_LOG_FILE).exists()
+    subprocess.run(["bash", "-c", script], check=True, timeout=5)
+    assert (
+        tmp_path / execution.STDOUT_LOG_FILE
+    ).read_text() == "Argument with spaces\n"

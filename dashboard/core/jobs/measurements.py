@@ -8,9 +8,11 @@ from datetime import datetime
 from pathlib import Path
 
 from dashboard.core import execution, models
+from dashboard.core.backends import slurm as slurm_backend
 from dashboard.core.chemistry import engines, interaction, pyscf_point
 from dashboard.core.chemistry.engine_models import Operation
 from dashboard.core.jobs.persistence import Store
+from dashboard.core.runtimes import configured
 
 ACCOUNTING_FILE = "workflow-accounting.txt"
 PROCESS_SCOPE = "GNU time process"
@@ -35,10 +37,10 @@ def hardware_class() -> str:
 
 
 def timed_command(command: list[str]) -> list[str]:
-    if not Path(engines.GNU_TIME).is_file():
+    if not Path(slurm_backend.GNU_TIME).is_file():
         return command
     return [
-        engines.GNU_TIME,
+        slurm_backend.GNU_TIME,
         "-o",
         ACCOUNTING_FILE,
         "-f",
@@ -186,14 +188,16 @@ def parse_sacct(job_id: str, output: str) -> dict:
     return result
 
 
-def runtime_signature(runtime: engines.Runtime) -> str:
-    executable = runtime.executable.stat()
+def runtime_signature(runtime: configured.Runtime) -> str:
+    path = runtime.image.path if runtime.image else runtime.executable
+    executable = path.stat()
     return signature(
         {
             "path": str(runtime.executable),
             "mtime_ns": executable.st_mtime_ns,
             "size": executable.st_size,
             "version": runtime.version,
+            **({"image_sha256": runtime.image.digest} if runtime.image else {}),
             "module_init": str(runtime.module_init),
             "modules": runtime.modules,
         }

@@ -175,7 +175,7 @@ def test_web_requests_continue_during_cpu_bound_job(tmp_path, monkeypatch):
     started = threading.Event()
     # Keep this regression test cheap even on large hosts.
     monkeypatch.setattr(
-        "dashboard.core.jobs.processes.compute_cpus", lambda: compute_cpus()[:1]
+        "dashboard.core.backends.local.compute_cpus", lambda: compute_cpus()[:1]
     )
 
     def run(task, cancel):

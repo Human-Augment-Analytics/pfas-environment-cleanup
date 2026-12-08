@@ -40,6 +40,9 @@ class ChemistryProtocol(TypedDict):
     multiplicity: int
     spin: int
     file_hashes: dict[str, str]
+    native_argv: NotRequired[list[str]]
+    environment: NotRequired[dict[str, str]]
+    runtime_installation: NotRequired[dict[str, object]]
 
 
 class ScientificResult(TypedDict):

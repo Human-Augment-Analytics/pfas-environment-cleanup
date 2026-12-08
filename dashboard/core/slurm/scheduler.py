@@ -3,7 +3,6 @@
 import json
 import logging
 import math
-import os
 import re
 import subprocess
 import time
@@ -14,6 +13,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from dashboard.core import config as configuration
 from dashboard.core import execution, models
+from dashboard.core.backends import slurm as slurm_backend
 from dashboard.core.chemistry import engine_results, engines
 from dashboard.core.chemistry.results import read_calculation_result
 from dashboard.core.jobs import measurements
@@ -23,7 +23,9 @@ from dashboard.core.slurm.export import write_direct_job
 if TYPE_CHECKING:
     from dashboard.core.jobs.tasks import Manager
 
-SCHEDULING_ATTRIBUTES = ("partition", "account", "qos")
+command = slurm_backend.command
+
+SCHEDULING_ATTRIBUTES = slurm_backend.SCHEDULING_ATTRIBUTES
 SETTINGS_KEYS = (
     *SCHEDULING_ATTRIBUTES,
     "walltime_hours",
@@ -32,8 +34,6 @@ SETTINGS_KEYS = (
 )
 CONFIRMED_REJECTION_REASON = "Operator confirmed Slurm rejected this submission"
 MAX_HEADROOM_PERCENT = 1000
-SQUEUE_FORMAT = "--format=%i|%.64j|%T|%R"
-SACCT_FORMAT = "--format=JobIDRaw,JobName%64,State%40,ExitCode"
 RESULT_FIELDS = (
     "status",
     "exit_code",
@@ -54,8 +54,9 @@ RESULT_ARTIFACTS = (
     execution.SLURM_FINISHED_FILE,
     execution.SNAPSHOT_CHECK_LOG,
 )
-JobStates = dict[str, tuple[str, str]]
-JobNames = dict[str, set[str]]
+JobStates = slurm_backend.JobStates
+JobNames = slurm_backend.JobNames
+parse_observations = slurm_backend.parse_observations
 
 
 def scheduler_name(value: object) -> str:
@@ -125,99 +126,30 @@ def settings(
     )
 
 
-def command(arguments: list[str]) -> subprocess.CompletedProcess[str]:
-    # Preserve module/runtime paths, but never inherit a parent's allocation,
-    # MPI session, or SBATCH overrides into a newly requested allocation.
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.startswith(execution.PARENT_JOB_ENV_PREFIXES)
-        or name in execution.SLURM_CONFIG_ENV
-    }
-    return subprocess.run(
-        arguments,
-        capture_output=True,
-        text=True,
-        timeout=execution.SLURM_COMMAND_TIMEOUT,
-        check=False,
-        env=environment,
-    )
-
-
 def build_submission(
     tasks: list[models.TaskRecord], token: str, directory: Path
 ) -> list[str]:
+    """Combine the existing queue reservations into one Slurm allocation."""
     options = tasks[0]["scheduler_settings"]
-    processes = max(task["processes"] for task in tasks)
-    memory_bytes = max(task["resources"]["memory_bytes"] for task in tasks)
-    arguments = [
-        execution.SBATCH_COMMAND,
-        "--parsable",
-        "--export=ALL",
-        "--no-requeue",
-        "--nodes=1",
-        "--ntasks=1",
-        f"--cpus-per-task={processes}",
-        f"--mem={math.ceil(memory_bytes / execution.MIB)}M",
-        f"--time={options['walltime_hours']}:00:00",
-        f"--job-name={execution.SLURM_JOB_PREFIX}{token}",
-        f"--comment={execution.SLURM_JOB_PREFIX}{token}",
-        f"--output={directory / execution.SLURM_LOG_FILE}",
-        f"--chdir={configuration.ROOT}",
-    ]
-    for attribute in SCHEDULING_ATTRIBUTES:
-        value = options[attribute]
-        if value:
-            arguments.append(f"--{attribute}={value}")
-    return [*arguments, str(directory / execution.SLURM_SCRIPT_FILE)]
-
-
-def parse_observations(outputs: tuple[str, str]) -> tuple[JobStates, JobNames]:
-    states: JobStates = {}
-    names: JobNames = {}
-    # Live state takes precedence over accounting, which can lag.
-    for output in outputs:
-        for line in output.splitlines():
-            fields = [field.strip() for field in line.split("|")]
-            if len(fields) < 4 or not fields[0].isdigit():
-                continue  # Ignore job steps; reconcile the allocation row.
-            job_id, name, state, reason = fields[:4]
-            if not state:
-                continue
-            states[job_id] = (state.split()[0].rstrip("+"), reason)
-            names.setdefault(name, set()).add(job_id)
-    return states, names
+    allocation = slurm_backend.Allocation(
+        cpus=max(task["processes"] for task in tasks),
+        memory_bytes=max(task["resources"]["memory_bytes"] for task in tasks),
+        walltime_hours=options["walltime_hours"],
+        partition=options["partition"],
+        account=options["account"],
+        qos=options["qos"],
+    )
+    return slurm_backend.submission(
+        allocation, execution.SLURM_JOB_PREFIX + token, directory, configuration.ROOT
+    )
 
 
 def query_observations(tasks: list[models.TaskRecord]) -> tuple[JobStates, JobNames]:
-    owner = str(os.getuid())
-    live = command(
-        [execution.SQUEUE_COMMAND, "--noheader", "--user", owner, SQUEUE_FORMAT]
-    )
-    job_ids = sorted(
-        {
-            task["scheduler"]["job_id"]
-            for task in tasks
-            if task["scheduler"]["job_id"] is not None
-        }
-    )
-    arguments = [
-        execution.SACCT_COMMAND,
-        "--noheader",
-        "--parsable2",
-        "--starttime",
-        min(task["scheduler"]["submitted"][:10] for task in tasks),
-        SACCT_FORMAT,
-        "--user",
-        owner,
-    ]
-    # Unknown submissions require a name search across this user's jobs.
-    if job_ids and all(task["scheduler"]["job_id"] is not None for task in tasks):
-        arguments += ["--jobs", ",".join(job_ids)]
-    accounting = command(arguments)
-    if live.returncode or accounting.returncode:
-        raise ValueError(live.stderr or accounting.stderr)
-    return parse_observations((accounting.stdout, live.stdout))
+    """Translate persistent submission records into a generic scheduler query."""
+    records = [task["scheduler"] for task in tasks]
+    jobs = tuple(record["job_id"] for record in records)
+    since = min(record["submitted"][:10] for record in records)
+    return slurm_backend.query(jobs, since, command)
 
 
 def reconcile_record(
@@ -268,7 +200,7 @@ def finished_error(code: int, directory: Path) -> str:
 
 
 def molecular_usage(directory: Path) -> models.MemoryUsage | None:
-    path = directory / engines.USAGE_FILE
+    path = directory / slurm_backend.USAGE_FILE
     try:
         peak_kib = int(path.read_text().splitlines()[-1])
     except (OSError, ValueError, IndexError):
@@ -447,6 +379,10 @@ class Scheduler:
                     task["id"] + "-" + execution.SLURM_LOG_FILE,
                     Path(record["directory"]) / execution.SLURM_LOG_FILE,
                 )
+                artifacts[execution.SLURM_SCRIPT_FILE] = manager.store.register(
+                    task["id"] + "-" + execution.SLURM_SCRIPT_FILE,
+                    Path(record["directory"]) / execution.SLURM_SCRIPT_FILE,
+                )
                 manager.store.update(task["id"], scheduler=record, artifacts=artifacts)
         return True
 
@@ -480,11 +416,8 @@ class Scheduler:
     def run_submission(self, record: models.SchedulerRecord) -> None:
         # An ambiguous response stays unresolved until polling finds the job.
         try:
-            result = command(record["command"])
-            match = re.fullmatch(r"(\d+)(?:;[A-Za-z0-9_.-]+)?", result.stdout.strip())
-            if result.returncode or match is None:
-                raise ValueError(result.stderr.strip() or "Missing Slurm job ID")
-            record.update(job_id=match[1], state=execution.SlurmState.PENDING)
+            job_id = slurm_backend.submit(record["command"], command)
+            record.update(job_id=job_id, state=execution.SlurmState.PENDING)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             record.update(
                 state=execution.SlurmState.SUBMISSION_UNKNOWN, reason=str(error)
@@ -534,7 +467,8 @@ class Scheduler:
             names += (
                 *engines.INPUT_SIDECARS,
                 *engine_results.OUTPUT_FILES,
-                engines.USAGE_FILE,
+                slurm_backend.USAGE_FILE,
+                execution.SLURM_SCRIPT_FILE,
             )
         for name in names:
             if (directory / name).is_file():
@@ -602,9 +536,7 @@ class Scheduler:
                 self.manager.store.update(item["id"], stop_requested=True)
         job_id = task["scheduler"]["job_id"]
         if job_id is not None:
-            result = command([execution.SCANCEL_COMMAND, job_id])
-            if result.returncode:
-                raise ValueError("Slurm cancellation failed: " + result.stderr)
+            slurm_backend.cancel(job_id, command)
 
     def mark_rejected(self, task: models.TaskRecord) -> None:
         """Allow an explicit retry after the user confirms submission rejection."""

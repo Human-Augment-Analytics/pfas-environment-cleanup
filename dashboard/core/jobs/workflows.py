@@ -11,6 +11,7 @@ from dashboard.core.chemistry import calculations
 from dashboard.core.jobs import (
     measurements,
     persistence,
+    reproducibility,
     workflow_models,
     workflow_planning,
     workflow_results,
@@ -209,7 +210,12 @@ def stage(
         artifact_id = f"{task['id']}-{name}"
         artifacts[artifact_id] = path
         task["artifacts"][name] = ARTIFACT_PREFIX + artifact_id
+    preview.pop("slurm_script", None)
     task.update(preview, measurement_descriptor=leg["descriptor"])
+    for name in reproducibility.archive(task, directory):
+        artifact_id = f"{task['id']}-{name}"
+        artifacts[artifact_id] = directory / name
+        task["artifacts"][name] = ARTIFACT_PREFIX + artifact_id
     return task
 
 

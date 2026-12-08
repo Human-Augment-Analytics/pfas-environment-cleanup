@@ -190,7 +190,7 @@ def capture_protocol(
     runtime = engines.read_runtime(engine, request["target"])
     evidence = runtime.evidence
     if operation == Operation.ENSEMBLE_SEARCH:
-        evidence = engines.CREST.bounded_evidence(request["target"])
+        evidence = engines.bounded_evidence(request["target"])
     settings_hash = measurements.signature(settings)
     preview.update(
         runtime_evidence=evidence,

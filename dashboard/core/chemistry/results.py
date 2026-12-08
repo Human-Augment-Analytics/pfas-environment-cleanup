@@ -7,10 +7,11 @@ import shlex
 from pathlib import Path
 
 from dashboard.core import execution, models
+from dashboard.core.backends.local import tail
 from dashboard.core.chemistry import engine_results, optimization
+from dashboard.core.chemistry.engine_adapters import quantum_espresso
 from dashboard.core.chemistry.inputs import ram_reports
 from dashboard.core.jobs.persistence import now
-from dashboard.core.jobs.processes import evidence, tail
 
 
 def write_entrypoint(
@@ -111,7 +112,7 @@ def validate_qe(
         (directory / execution.INPUT_FILE).read_text(),
         re.IGNORECASE,
     )
-    result["evidence"] = evidence(
+    result["evidence"] = quantum_espresso.parse(
         scientific_output(directory),
         calculation[1] if calculation else execution.QE_DEFAULT_CALCULATION,
     )

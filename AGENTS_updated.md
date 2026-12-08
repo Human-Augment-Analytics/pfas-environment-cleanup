@@ -112,3 +112,14 @@ Updated during the frontend modernization:
   choices visible and link backend-supplied explanations to Environment.
 - Document architecture conventions and record handwritten size, build size,
   performance, and desktop and narrow visual verification.
+
+Updated 2026-12-08 during the engine adapter refactor:
+
+- Keep native scientific inputs and output interpretation in per-engine
+  adapters. Resolve host executables, images, and staged dependencies in
+  runtimes. Keep process and scheduler primitives independent of chemistry.
+- Test an end-to-end native CLI slice before migrating the other adapters.
+  Exercise local and Slurm launch paths with lightweight executables.
+- Archive an inspectable, hashed calculation recipe and a standalone
+  PySCF driver. Keep executable probes, installed version evidence, and
+  scientific smoke evidence distinct.
