@@ -1,10 +1,11 @@
-"""Command composition and explicit, bounded Apptainer availability probes."""
+"""Pure command composition and explicit, bounded software-environment probes."""
 
 import re
 import shlex
 import subprocess
 import warnings
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import ClassVar, Protocol, runtime_checkable
@@ -13,6 +14,170 @@ CONTAINER_WORKDIR = "/work"
 MEMORY_PATTERN = r"[1-9][0-9]*(?:[KMGTkmgt])?"
 TIME_PATTERN = r"(?:[0-9]+-)?[0-9]+(?::[0-5][0-9]){0,2}"
 ENVIRONMENT_NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_]*"
+
+
+@dataclass(frozen=True, kw_only=True)
+class ApptainerArgs:
+    image: Path
+    binds: tuple[str, ...] = ()
+    executable: str = "apptainer"
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModuleArgs:
+    modules: tuple[str, ...]
+    init_script: Path | None = None
+    purge: bool = True
+
+
+@dataclass(frozen=True, kw_only=True)
+class SrunArgs:
+    ntasks: int | None = None
+    cpus_per_task: int | None = None
+    mpi: str | None = None
+    exact: bool = True
+
+
+@dataclass(frozen=True, kw_only=True)
+class SbatchArgs:
+    ntasks: int = 1
+    cpus_per_task: int = 1
+    mem: str | None = None
+    time: str | None = None
+    partition: str | None = None
+    account: str | None = None
+    qos: str | None = None
+
+
+def _environment_assignments(*, env: Mapping[str, str] | None) -> list[str]:
+    assignments = []
+    for name, value in (env or {}).items():
+        if not re.fullmatch(ENVIRONMENT_NAME_PATTERN, name):
+            raise ValueError(f"Invalid environment variable name: {name!r}")
+        if "\0" in value:
+            raise ValueError("Environment values cannot contain NUL")
+        assignments.append(f"{name}={value}")
+    return assignments
+
+
+def native_command(
+    *,
+    argv: Sequence[str],
+    workdir: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Set a native working directory and environment without changing Python state."""
+    require_command(argv=argv)
+    assignments = _environment_assignments(env=env)
+    command = ["env", "--", *assignments, *argv] if assignments else list(argv)
+    if workdir is None:
+        return command
+    return [
+        "/bin/sh",
+        "-c",
+        'cd -- "$1" && shift && exec "$@"',
+        "engine-native",
+        str(workdir),
+        *command,
+    ]
+
+
+def load_modules_command(
+    *,
+    argv: Sequence[str],
+    modules: Sequence[str],
+    init_script: Path | None = None,
+    purge: bool = True,
+) -> list[str]:
+    """Initialize, purge and load in one bash; every failure prevents execution."""
+    require_command(argv=argv)
+    if not modules and init_script is None and not purge:
+        return list(argv)
+    steps = []
+    if init_script is not None:
+        steps.append(f"source {shlex.quote(str(init_script))}")
+    steps.append("type module >/dev/null 2>&1")
+    if purge:
+        steps.append("module purge")
+    if modules:
+        steps.append(shlex.join(["module", "load", *modules]))
+    steps.append("exec " + shlex.join(argv))
+    return ["bash", "-c", " && ".join(steps)]
+
+
+def srun_command(
+    *,
+    argv: Sequence[str],
+    ntasks: int | None = None,
+    cpus_per_task: int | None = None,
+    mpi: str | None = None,
+    exact: bool = True,
+) -> list[str]:
+    """Launch a step; absent resource flags inherit the current allocation."""
+    require_command(argv=argv)
+    command = ["srun"]
+    for name, value in (("ntasks", ntasks), ("cpus-per-task", cpus_per_task)):
+        if value is not None:
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+            command.append(f"--{name}={value}")
+    if mpi is not None:
+        validate_resource(name="mpi", value=mpi)
+        command.append(f"--mpi={mpi}")
+    return [*command, *(["--exact"] if exact else []), "--", *argv]
+
+
+def _validate_step(*, srun: SrunArgs, sbatch: SbatchArgs) -> None:
+    for name in ("ntasks", "cpus_per_task"):
+        step = getattr(srun, name)
+        allocation = getattr(sbatch, name)
+        if step is not None and step > allocation:
+            raise ValueError(f"srun {name} exceeds sbatch allocation")
+
+
+def build_command(
+    *,
+    argv: Sequence[str],
+    workdir: Path,
+    env: Mapping[str, str] | None = None,
+    apptainer: ApptainerArgs | None = None,
+    modules: ModuleArgs | None = None,
+    srun: SrunArgs | None = None,
+    sbatch: SbatchArgs | None = None,
+) -> list[str]:
+    """Compose software setup, step launching, modules and submission in that order."""
+    command = _software_command(
+        argv=argv, workdir=workdir, env=env, apptainer=apptainer
+    )
+    if srun is not None:
+        if sbatch is not None:
+            _validate_step(srun=srun, sbatch=sbatch)
+        command = srun_command(argv=command, **asdict(srun))
+    if modules is not None:
+        command = load_modules_command(argv=command, **asdict(modules))
+    if sbatch is not None:
+        command = sbatch_command(argv=command, **asdict(sbatch))
+    return command
+
+
+def _software_command(
+    *,
+    argv: Sequence[str],
+    workdir: Path,
+    env: Mapping[str, str] | None,
+    apptainer: ApptainerArgs | None,
+) -> list[str]:
+    # Resolve caller-relative paths before Slurm or a shell changes directory.
+    if apptainer is None:
+        return native_command(argv=argv, workdir=workdir.absolute(), env=env)
+    return apptainer_command(
+        argv=argv,
+        workdir=str(workdir.absolute()),
+        env=env,
+        image=str(apptainer.image.absolute()),
+        binds=apptainer.binds,
+        executable=apptainer.executable,
+    )
 
 
 def require_command(*, argv: Sequence[str]) -> None:
@@ -29,13 +194,14 @@ def apptainer_command(
     workdir: str,
     env: Mapping[str, str] | None = None,
     binds: Sequence[str] = (),
+    executable: str = "apptainer",
 ) -> list[str]:
     """Wrap a native command; paths are literal and must be valid at execution."""
     require_command(argv=argv)
     if not image or not workdir:
         raise ValueError("image and workdir must be nonempty")
     command = [
-        "apptainer",
+        executable,
         "exec",
         "--bind",
         f"{workdir}:{CONTAINER_WORKDIR}",
@@ -45,21 +211,23 @@ def apptainer_command(
     # Preserve explicit mount order and avoid interpreting environment values as shell text.
     for bind in binds:
         command.extend(["--bind", bind])
-    for name, value in (env or {}).items():
-        if not re.fullmatch(ENVIRONMENT_NAME_PATTERN, name):
-            raise ValueError(f"Invalid environment variable name: {name!r}")
-        command.extend(["--env", f"{name}={value}"])
+    for assignment in _environment_assignments(env=env):
+        command.extend(["--env", assignment])
     return [*command, image, *argv]
 
 
 def apptainer_build(
-    *, image: str, definition: str, fakeroot: bool = False
+    *,
+    image: str,
+    definition: str,
+    fakeroot: bool = False,
+    executable: str = "apptainer",
 ) -> list[str]:
     """Construct a build without inspecting the definition or destination."""
     if not image or not definition:
         raise ValueError("image and definition must be nonempty")
     return [
-        "apptainer",
+        executable,
         "build",
         *(["--fakeroot"] if fakeroot else []),
         image,
@@ -67,14 +235,14 @@ def apptainer_build(
     ]
 
 
-def apptainer_pull(*, image: str, uri: str) -> list[str]:
+def apptainer_pull(*, image: str, uri: str, executable: str = "apptainer") -> list[str]:
     """Construct a pull without downloading anything."""
     if not image or not uri:
         raise ValueError("image and uri must be nonempty")
-    return ["apptainer", "pull", image, uri]
+    return [executable, "pull", image, uri]
 
 
-def slurm_command(
+def sbatch_command(
     *,
     argv: Sequence[str],
     ntasks: int | None = None,
@@ -124,7 +292,7 @@ PROBE_TIMEOUT_SECONDS = 15
 
 
 @runtime_checkable
-class ApptainerCommandBuilder(Protocol):
+class EngineCommandBuilder(Protocol):
     IMAGE: ClassVar[str]
     DEFINITION: ClassVar[str]
 
@@ -134,6 +302,11 @@ class ApptainerCommandBuilder(Protocol):
     def get_availability_command(self) -> list[str]: ...
     def get_version_command(self) -> list[str] | None: ...
     def parse_version(self, *, output: str) -> str | None: ...
+
+
+# Compatibility for the original container-only consumer contract.
+ApptainerCommandBuilder = EngineCommandBuilder
+slurm_command = sbatch_command
 
 
 def apptainer_command_from_builder(
@@ -163,30 +336,45 @@ def image_exists(*, builder: ApptainerCommandBuilder, container_dir: Path) -> bo
 
 
 def _probe(
-    *, builder: ApptainerCommandBuilder, container_dir: Path, argv: Sequence[str]
+    *,
+    builder: EngineCommandBuilder,
+    argv: Sequence[str],
+    container_dir: Path | None = None,
+    apptainer: ApptainerArgs | None = None,
+    modules: ModuleArgs | None = None,
 ) -> str | None:
     """Run a bounded, isolated probe; warn with captured diagnostics on failure."""
-    if not image_exists(builder=builder, container_dir=container_dir):
+    if container_dir is not None:
+        if apptainer is not None:
+            raise ValueError("Use apptainer or legacy container_dir, not both")
+        apptainer = ApptainerArgs(image=container_dir.absolute() / builder.IMAGE)
+    if apptainer is not None and not apptainer.image.is_file():
+        warnings.warn(f"Image does not exist: {apptainer.image}", RuntimeWarning)
         return None
     with TemporaryDirectory(prefix="engine-probe-") as directory:
-        command = apptainer_command(
+        command = build_command(
             argv=argv,
-            image=str(container_dir.absolute() / builder.IMAGE),
-            workdir=directory,
+            workdir=Path(directory),
             env=builder.get_environment(),
+            apptainer=apptainer,
+            modules=modules,
         )
-        try:
-            result = subprocess.run(
-                command,
-                cwd=directory,
-                capture_output=True,
-                text=True,
-                timeout=PROBE_TIMEOUT_SECONDS,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            warnings.warn(f"Engine probe failed: {error}", RuntimeWarning, stacklevel=2)
-            return None
+        return _run_probe(command=command, workdir=directory)
+
+
+def _run_probe(*, command: Sequence[str], workdir: str) -> str | None:
+    try:
+        result = subprocess.run(
+            command,
+            cwd=workdir,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        warnings.warn(f"Engine probe failed: {error}", RuntimeWarning, stacklevel=2)
+        return None
     output = result.stdout + "\n" + result.stderr
     if result.returncode:
         warnings.warn(
@@ -198,21 +386,41 @@ def _probe(
     return output
 
 
-def is_available(*, builder: ApptainerCommandBuilder, container_dir: Path) -> bool:
+def is_available(
+    *,
+    builder: EngineCommandBuilder,
+    container_dir: Path | None = None,
+    apptainer: ApptainerArgs | None = None,
+    modules: ModuleArgs | None = None,
+) -> bool:
     """Check the image and required executables, independently of version identity."""
     return (
         _probe(
             builder=builder,
             container_dir=container_dir,
             argv=builder.get_availability_command(),
+            apptainer=apptainer,
+            modules=modules,
         )
         is not None
     )
 
 
-def get_version(*, builder: ApptainerCommandBuilder, container_dir: Path) -> str | None:
+def get_version(
+    *,
+    builder: EngineCommandBuilder,
+    container_dir: Path | None = None,
+    apptainer: ApptainerArgs | None = None,
+    modules: ModuleArgs | None = None,
+) -> str | None:
     command = builder.get_version_command()
     if command is None:
         return None
-    output = _probe(builder=builder, container_dir=container_dir, argv=command)
+    output = _probe(
+        builder=builder,
+        container_dir=container_dir,
+        argv=command,
+        apptainer=apptainer,
+        modules=modules,
+    )
     return builder.parse_version(output=output) if output is not None else None

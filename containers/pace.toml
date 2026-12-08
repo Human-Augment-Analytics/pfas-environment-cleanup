@@ -1,0 +1,32 @@
+# Declarative reference only, not a dashboard runtime file or verified installation.
+# modules/module_init/executable/version follow dashboard naming conventions.
+# No absolute executable paths or module initialization paths have been verified.
+[pace]
+inventory_date = "2026-12-08"
+verification = "User-confirmed module inventory; no calculation or compute-node probes"
+module_init = "" # Site-specific: supply a verified path or preinitialize bash.
+apptainer = "Absent from login PATH; compute availability unverified"
+miniforge = "miniforge/24.3.0-0"
+missing_modules = ["xtb", "crest", "censo", "pyscf"]
+
+[engines.qe]
+version = "7.3"
+modules = ["gcc/12.3.0", "openmpi/4.1.5", "quantum-espresso/7.3"]
+preferred = "native CPU modules"
+
+[engines.orca]
+version = "6.0.1"
+modules = ["orca/6.0.1"]
+preferred = "serial module; parallel prerequisites unverified"
+parallel_prerequisites = ["nvhpc", "hpcx"]
+parallel_note = "PACE recommends these before orca; exact versions unverified"
+
+[engines.cp2k]
+version = "2024.1"
+modules = ["gcc/12.3.0", "openmpi/4.1.5", "cp2k/2024.1"]
+preferred = "native CPU modules"
+
+[reference_only_gpu]
+qe = "7.1 CUDA through PACE-maintained Apptainer image exposed by module"
+cp2k = "2025.1 CUDA available"
+status = "Out of scope; no GPU commands or workflows enabled"

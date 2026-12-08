@@ -1,203 +1,244 @@
-# Standalone engine commands
+# Standalone scientific command construction
 
-`engines.core.command_builders` implements seven frozen, keyword-only dataclasses.
-Each holds calculation configuration directly and constructs ordinary argv and
-environment dictionaries. There is no engine registry, mutable execution state,
-settings model, inheritance tree, dashboard dependency or engine CLI.
+The seven frozen, keyword-only builders in `engines/core/command_builders.py`
+prepare supplied native files and return scientific argv and thread environment.
+They do not choose an execution environment. No dashboard migration is included.
+`engines.xtb.XTBAdapter` retains the reviewed dashboard lifecycle consumers.
 
-```text
-engines/
-    __init__.py
-    xtb.py                         # existing dashboard compatibility API
-    core/
-        __init__.py
-        command_builders.py
-    sketch/example.ipynb
-engine_cli/
-    __init__.py
-    __main__.py
-    app.py                         # existing argparse and shell serialization
-    core.py                        # constructors, protocol, explicit probes
-containers/
-    README.md
-    install-miniforge.sh
-    {orca,xtb,qe,cp2k,crest,censo,pyscf}.def
-    chemistry.def                  # retained unchanged
-    qe-smoke.sh                    # retained unchanged
-    qe/                            # retained existing QE files
-    *.sif                          # generated, ignored, none built here
-```
-
-The single builder module is cohesive at 392 physical lines. Short parallel
-methods make each engine easy to inspect; splitting seven classes into seven
-files would add navigation without separating responsibilities. Shared helpers
-only copy declared files safely, construct fixed executable-presence probes, and
-extract version numbers. There is no general staging or execution framework.
-
-## Public interfaces
-
-All builders implement these instance methods:
-
-```python
-get_command() -> list[str]
-get_environment() -> dict[str, str]
-prepare_workdir(*, workdir: Path) -> Path
-get_availability_command() -> list[str]
-get_version_command() -> list[str] | None
-parse_version(*, output: str) -> str | None
-```
-
-`IMAGE`, `DEFINITION`, `EXECUTABLE`, and `INPUT_FILENAME` are class constants;
-CP2K and CENSO additionally name their fixed supporting filenames. Constructors
-only validate numeric configuration and never inspect files or launch processes.
-
-| Builder | Required configuration | Optional configuration / native behavior |
-| --- | --- | --- |
-| `ORCACommandBuilder` | `input_file: Path` | `cpus=1`; native deck governs method, geometry and process count |
-| `XTBCommandBuilder` | `input_file: Path` | `cpus=1`, `charge=0`, `multiplicity=1`, `optimize=False`; GFN2, explicit SP/opt |
-| `QuantumESPRESSOCommandBuilder` | `input_file: Path`, `pseudopotentials: tuple[Path, ...]` | `cpus=1`; `pw.x -in input.in` |
-| `CP2KCommandBuilder` | `input_file: Path`, `basis_file: Path`, `potential_file: Path` | `cpus=1`; `cp2k -i input.in` |
-| `CRESTCommandBuilder` | `input_file: Path` | `cpus=1`, `charge=0`, `multiplicity=1`, `quick=False`; GFN2 search |
-| `CENSOCommandBuilder` | `input_file: Path`, `config_file: Path` | `cpus=1`, `charge=0`, `multiplicity=1`; refinement, one thread per worker |
-| `PySCFCommandBuilder` | `driver: Path`, `inputs: tuple[Path, ...]` | `cpus=1`; isolated Python interpreter runs supplied driver |
-
-No scientific defaults in supplied decks or drivers are rewritten. Existing
-workflow choices (ORCA r2SCAN-3c, CP2K PBE and supplied basis/potentials, PySCF
-method and basis, QE cutoff/pseudopotential choices) remain in preparation code.
-The CREST quick option preserves the existing GBSA water, quick, 1 ps arguments.
-Thread variables match the existing xTB implementation; CREST caps OpenBLAS at
-one thread as its installation guide requires, while CENSO uses one per worker.
-
-`engine_cli` publicly exports the existing `apptainer_command`,
-`apptainer_build`, `apptainer_pull`, and independent `slurm_command`, plus:
-
-```python
-apptainer_command_from_builder(*, builder: ApptainerCommandBuilder,
-                               workdir: Path, container_dir: Path) -> list[str]
-apptainer_build_from_builder(*, builder: ApptainerCommandBuilder,
-                             container_dir: Path, fakeroot: bool = False) -> list[str]
-image_exists(*, builder: ApptainerCommandBuilder, container_dir: Path) -> bool
-is_available(*, builder: ApptainerCommandBuilder, container_dir: Path) -> bool
-get_version(*, builder: ApptainerCommandBuilder, container_dir: Path) -> str | None
-```
-
-`ApptainerCommandBuilder` is a structural protocol in `engine_cli.core`, defined
-at its consumer. Neither package imports the other; no inheritance is needed.
-Conveniences use absolute host paths and delegate to the existing low-level
-constructors. They neither execute nor validate image/definition existence.
-Slurm still accepts an arbitrary argv and has no builder or container knowledge.
-
-## Preparation and path contract
-
-`prepare_workdir()` returns an absolute resolved directory. Sources must be
-regular files; duplicate target names, missing sources, symlink destination
-workdirs and nonempty destinations are rejected. No overwrite option is offered.
-Exclusive target creation prevents overwriting a file created concurrently.
-Partial copies can remain after an I/O failure; inspect them and use a fresh
-directory. Preparation is not a transactional job system or concurrency lock.
-
-| Engine | Staged files and required native references |
-| --- | --- |
-| ORCA | Deck becomes `input.in`; use embedded coordinates for this initial interface |
-| xTB / CREST | Geometry or ensemble becomes `source.xyz` |
-| QE | Deck becomes `input.in`; pseudopotentials keep basenames at workdir root; set `pseudo_dir='.'` or `/work` |
-| CP2K | Deck becomes `input.in`; refer to `basis.dat` and `potential.dat`; coordinates must be embedded |
-| CENSO | Ensemble becomes `source.xyz`, configuration becomes `censo.ini`; executable paths must be paths inside the image |
-| PySCF | Driver becomes `pyscf_calculation.py`; supplied inputs keep basenames; driver must reference those basenames |
-
-Inputs are already prepared scientific documents, not templates. Host absolute
-paths, external geometry sidecars, nested auxiliary trees and checkpoint restart
-files are not automatically discovered, rewritten or staged. Keep deck/driver
-references consistent with this explicit contract before preparation. Scientific
-syntax, electron/spin consistency and all undeclared references remain caller
-validation. Runtime dependencies inside the image remain image responsibilities.
-
-## Example composition
-
-The [notebook](../engines/sketch/example.ipynb) executes the full ORCA and xTB
-walkthrough without building or submitting anything. A shorter xTB workflow is:
+## Public interface
 
 ```python
 from pathlib import Path
-import shlex
-from engines.core.command_builders import XTBCommandBuilder
-from engine_cli import apptainer_command_from_builder, slurm_command
-
-builder = XTBCommandBuilder(input_file=Path("water.xyz"), cpus=2, optimize=True)
-workdir = builder.prepare_workdir(workdir=Path("new-water-calculation"))
-print(shlex.join(builder.get_command()))
-command = apptainer_command_from_builder(
-    builder=builder, workdir=workdir, container_dir=Path("containers"),
+from engine_cli import (
+    ApptainerArgs, ModuleArgs, SrunArgs, SbatchArgs, build_command,
 )
-print(shlex.join(command))
-print(shlex.join(slurm_command(argv=command, cpus_per_task=2, mem="8G")))
+
+# builder.get_command() is the same scientific argv in all examples.
+argv = builder.get_command()
+workdir = Path("/shared/calculation")
+env = builder.get_environment()
+
+native = build_command(argv=argv, workdir=workdir, env=env)
+container = build_command(
+    argv=argv, workdir=workdir, env=env,
+    apptainer=ApptainerArgs(image=Path("/images/cp2k.sif")),
+)
+existing_allocation = build_command(
+    argv=argv, workdir=workdir, env=env,
+    srun=SrunArgs(ntasks=1, cpus_per_task=8),
+)
+new_allocation = build_command(
+    argv=argv, workdir=workdir, env=env,
+    srun=SrunArgs(),
+    sbatch=SbatchArgs(ntasks=1, cpus_per_task=8, mem="16G", time="02:00:00"),
+)
 ```
 
-A Python driver can explicitly execute a reviewed argv using `subprocess.run`.
-Native host execution additionally needs `cwd=workdir` and an environment merged
-with `builder.get_environment()`; relative staged paths assume that cwd. The
-ORCA command uses the image's absolute installation path, so a host ORCA launch
-requires an installation at that path or caller adaptation. Nothing executes
-merely by constructing a builder or command.
+Every call returns `list[str]` without I/O. Print with `shlex.join(command)`.
+`build_command` composes native workdir/environment or Apptainer, then srun,
+then module loading, then sbatch. Runtime order is submission → module setup →
+step → software environment → scientific program. Any mode accepts modules and
+Apptainer independently; no fallback, availability detection or engine-based
+parallelization decision happens during construction.
 
-## Probe semantics
+Configuration is held directly in frozen, keyword-only dataclasses:
 
-Image existence means a regular image path exists, not that it is usable.
-Availability means Apptainer successfully ran the engine-specific probe in that
-image. Executable-presence probes check the native driver; CREST also checks
-xTB, CENSO checks xTB and ORCA, and PySCF imports its package. This does not prove
-all dynamic libraries, helper programs, configuration, datasets or calculations
-will work. No scientific job is launched by these checks.
+| Arguments | Fields and defaults |
+| --- | --- |
+| `ApptainerArgs` | `image: Path`, `binds: tuple[str, ...] = ()`, `executable = "apptainer"` |
+| `ModuleArgs` | `modules: tuple[str, ...]`, `init_script: Path \| None = None`, `purge = True` |
+| `SrunArgs` | `ntasks = None`, `cpus_per_task = None`, `mpi = None`, `exact = True` |
+| `SbatchArgs` | `ntasks = 1`, `cpus_per_task = 1`, `mem/time/partition/account/qos = None` |
 
-Probes use a temporary isolated working directory, capture both output streams,
-inspect exit status, and time out after 15 seconds. Missing images return False
-or None without launching anything. Missing launchers, timeout and failed probes
-produce a RuntimeWarning with diagnostics and return False or None. Unsupported
-ORCA version detection returns None without probing. A successful but
-unrecognized version returns None and does not invalidate availability.
-Version patterns identify engine-specific banners; no general first-number guess
-is made. No image is built automatically.
+No native configuration object is needed. Working directory and environment
+are shared top-level arguments. Dataclasses hold configuration only; constructors
+validate supplied values. Explicit step task/CPU requests exceeding the requested
+allocation are rejected. Omitted step resources inherit Slurm defaults; no resource
+management, allocation probing or automatic thread/rank conversion is performed.
 
-## Removed and retained code
+## Independently usable constructors
 
-Removed `engines/app.py` (77 lines) and `engines/__main__.py` (6 lines), together
-with their CLI-only tests and obsolete usage documentation. `engine_cli.app`
-and its CLI entry point are retained unchanged, as are all four low-level
-constructors. `engines.xtb.XTBAdapter` (61 lines) remains the authoritative GFN2
-argv/thread implementation used by the new xTB builder and existing dashboard.
-The new builder supplies immutable configuration, staging and probe construction;
-it does not duplicate xTB command generation.
+- `native_command(argv, workdir=None, env=None)` uses `env --` for explicit
+  assignments and a small positional-argument shell to change directory. Without
+  workdir or environment changes it returns a copy of argv.
+- `apptainer_command(argv, image, workdir, env=None, binds=(), executable="apptainer")`
+  binds the host workdir to `/work` and sets the container working directory.
+- `load_modules_command(argv, modules, init_script=None, purge=True)` initializes
+  optional site shell code, checks `module`, purges, loads, and execs in the same
+  bash environment. Every phase is connected with `&&`; failure stops execution.
+  An empty module list with no initialization and no purge needs no wrapper.
+- `srun_command(argv, ntasks=None, cpus_per_task=None, mpi=None, exact=True)`
+  launches a step in an existing allocation.
+- `sbatch_command(argv, ntasks=None, cpus_per_task=None, mem=None, time=None,
+  partition=None, account=None, qos=None)` constructs `sbatch --wrap`. Low-level
+  omitted resources retain scheduler defaults, preserving the old interface.
+- `apptainer_build(image, definition, fakeroot=False, executable="apptainer")`
+  and `apptainer_pull(image, uri, executable="apptainer")` construct commands only.
 
-All dashboard adapters, databases, runtime discovery, orchestration, scientific
-input generation, parsing and smoke gates remain intact. The xTB bridge can be
-retired only when its reviewed lifecycle consumers accept builders without losing
-those capabilities. Existing chemistry.def and its tests remain intact.
+All parameters above are keyword-only. Low-level image/workdir strings are
+retained for CLI compatibility. `build_command` resolves Path-valued workdir and
+image relative to the constructing process before wrapping. Low-level constructors
+preserve literal paths; callers manage their execution context. Bind specifications
+use Apptainer syntax; host workdir paths containing a colon require site-specific
+mount handling. Bash and POSIX shell utilities must exist on execution hosts.
 
-Implementation size: 392 lines in the builder module, 61 in the retained xTB
-compatibility module, 218 in engine_cli.core, and 140 in unchanged engine_cli.app.
-Including package initializers and CLI entry point, the Python packages total
-850 lines (previously 414). Growth implements seven engines, explicit preparation
-and probes; no dashboard layer was added. Container definitions add 177 lines
-plus an 8-line bootstrap script, excluding unchanged chemistry.def.
+`slurm_command` aliases `sbatch_command` for existing Python users. Both
+`python -m engine_cli sbatch-command` and `slurm-command` retain the existing CLI
+options, literal argv after `--`, and shell-quoted argv on stdin. This iteration
+adds no CLI for the high-level composition API. The other CLI operations remain
+`apptainer-command`, `apptainer-build`, and `apptainer-pull`.
 
-Container build results and installation sources are recorded separately in
-[containers/README.md](../containers/README.md). All seven new definitions are
-unverified; no new scientific smoke evidence is claimed.
+## Modules and scientific parallelism
 
-## Validation results
+```python
+modules = ModuleArgs(
+    modules=("gcc/12.3.0", "openmpi/4.1.5", "cp2k/2024.1"),
+    init_script=Path("/site/verified/module-init.sh"),
+)
+command = build_command(
+    argv=argv, workdir=workdir, env=env, modules=modules,
+    srun=SrunArgs(), sbatch=SbatchArgs(ntasks=1, cpus_per_task=8),
+)
+```
 
-- Full ordinary regression suite: `timeout 120 .venv/bin/pytest -q -m 'not slow'
-  -o session_timeout=110`: **414 passed, 8 deselected**, in 57.53 seconds outside
-  the sandbox. Includes existing CLI and dashboard tests. One existing
-  Starlette/httpx deprecation warning remains. The sandboxed run stalled at
-  `test_api_cancel_running_batch` and was terminated; the outside run passed it.
-- Focused engine, CLI and molecular-dashboard checks: **103 passed**.
-- Ruff lint and formatting checks passed for both packages and affected tests;
-  `ty check` passed for both packages and affected tests. `git diff --check`
-  and shell syntax validation for the bootstrap script passed.
-- Every default notebook code cell executed in order with temporary inputs,
-  absent images, and no container builds, Slurm submissions or calculations.
-- Generated SIF and private installer paths were confirmed ignored by Git.
-- A real PySCF image build failed at the host's Apptainer fakeroot prerequisite,
-  before installation. No new image, native engine execution or scientific
-  smoke-test success is claimed. See the per-engine container status table.
+The initialization path above is an operator placeholder, not a PACE discovery.
+If omitted, `module` must already be available to noninteractive bash. Loading a
+module in a separate subprocess does not modify the caller's environment.
+
+xTB generally uses one task and several threads. ORCA starts its own parallel
+workers: launch one driver, keep process choices in the prepared deck, and verify
+its MPI dependencies. QE and MPI-enabled CP2K may support multiple cooperating
+ranks, but direct srun launching requires installation-specific verification.
+The library does not infer any of this from the builder. Existing verified QE
+container MPI behavior and dashboard wrappers remain unchanged. No public MPI
+launcher abstraction was added.
+
+## Engine and image overrides
+
+Every builder accepts `executable: str`, used consistently in calculation,
+availability and version commands. Defaults remain container compatible, including
+ORCA `/opt/orca/orca`. Use an installation-specific absolute driver path for native
+ORCA. `cpus` sets the existing thread environment; it does not rewrite native decks.
+
+CREST additionally accepts `xtb_executable`. CENSO accepts `xtb_executable` and
+`orca_executable` for required-executable probes. Its supplied `censo.ini` controls
+actual dependency launching: when overriding dependency paths, staging validates
+matching `[paths] xtb`/`orca` entries. Default configs remain untouched for
+compatibility. Do not reuse container-specific paths in native configs. Prepared
+decks/drivers must reference staged basenames or `/work` paths and preparation
+requires an empty directory; it never overwrites results or rewrites scientific
+settings. The seven builders remain together, without inheritance or registries.
+
+`ApptainerArgs` overrides image and runtime independently of scientific executables.
+The original `apptainer_command_from_builder`, `apptainer_build_from_builder` and
+`image_exists` conveniences remain for default IMAGE/DEFINITION class constants.
+Use the low-level build/pull constructors for custom images or runtime executables.
+
+## Explicit probes
+
+`is_available(builder=..., apptainer=None, modules=None)` and
+`get_version(builder=..., apptainer=None, modules=None)` reuse `build_command` in
+an isolated temporary working directory with a 15-second subprocess timeout.
+No Slurm resources are requested. Missing images and failing/timed-out probes
+return false/None and diagnostic warnings. An unrecognized version returns None;
+ORCA's unsupported version probe returns None without checking availability.
+Neither executable availability nor a version identifies scientific validity.
+`EngineCommandBuilder` is a structural protocol owned by this consumer;
+`ApptainerCommandBuilder` remains an alias for compatibility.
+
+Legacy `container_dir=...` requests the builder's default image and remains
+supported. Supplying it together with `apptainer` is rejected. Without either,
+probes now run natively. A failed login-node probe is not evidence of compute-node
+absence. Run probes yourself in an appropriate existing allocation when needed.
+
+## PACE reference
+
+[containers/pace.toml](../containers/pace.toml) records intended CPU module stacks.
+Read it using standard-library `tomllib`, then construct
+`ModuleArgs(modules=tuple(settings["engines"]["cp2k"]["modules"]))`.
+No loader, registry or environment framework is needed. Its familiar dashboard
+keys do not make it a verified dashboard runtime file. Exact native executable
+and initialization paths and compute-node availability still need verification.
+See [dated findings](pace-inventory-2026-12-08.md). No raw inventory was available;
+the record contains only user-confirmed findings. GPU capabilities are reference
+only. Container definitions and their previously documented unverified build status
+are retained; no images were built in this iteration.
+
+## Small reproducibility demonstration
+
+`engine_cli.metadata.collect_metadata` observes its calling process. Call it
+**inside** the module/container/compute environment, immediately before running
+the calculation. `save_metadata(path=..., metadata=...)` writes JSON beside outputs,
+converting Path values explicitly. No job database or provenance framework is added.
+
+```json
+{
+  "engine": "cp2k",
+  "planned": {"native_argv": ["cp2k", "-i", "input.in"], "execution_argv": ["cp2k", "-i", "input.in"]},
+  "observed": {"version": null, "mpi_implementation": null, "loaded_modules": [], "environment": {}}
+}
+```
+
+This is a schema excerpt, not fabricated execution evidence. Full snapshots include
+resolved executable identity/hash, hostname, cwd, actual LOADEDMODULES (including
+dependencies when exposed), selected thread and Slurm variables, input hashes,
+optional accessible SIF hash, and optional accessible checkout revision/dirty state.
+Unknown information remains null. SIF filenames/definitions are not substituted
+for image hashes. Bind the actual SIF read-only if hashing from inside a container.
+Module metadata may need a separate host-side compute-node snapshot when container
+environment filtering hides it. Rank variables are observations from Slurm, not
+proof of an MPI engine's rank participation. MPI identity remains unknown unless
+probed explicitly in the relevant environment.
+
+The [notebook](../engines/sketch/example.ipynb) saves a default local Python-process
+snapshot and stages an optional compute-side CP2K observer that runs a bounded
+version probe before replacing itself with CP2K. Requested modules and final
+submission argv belong under intended/planned data. Separate submission-side plans
+from compute-node observations. An argv records a plan, not evidence of success.
+The observer needs Python in that environment. Temporary notebook directories are
+removed at the end; use persistent shared paths and validated inputs for real jobs.
+
+## Structure and complexity review
+
+`engine_cli/core.py` holds pure configuration/composition and its existing bounded
+probe consumer. `engine_cli/app.py` remains the CLI adapter. `engine_cli/metadata.py`
+is separate because observing files/process state and JSON persistence are distinct
+from constructing commands; it is intentionally opt-in. Engine implementations stay
+in one module. No dependency on scientific engine implementations enters engine_cli.
+
+Compatibility aliases and builder conveniences retain existing callers. Removing
+these is a possible later simplification after callers migrate; no duplicate
+implementation is retained. Splitting the command/probe module further would add
+navigation without a current consumer benefit. Dashboard integration remains a
+separate review after evaluating this API and notebook.
+
+Physical implementation line counts (including comments and blank lines):
+
+| File | Before | After |
+| --- | ---: | ---: |
+| `engine_cli/core.py` | 218 | 426 |
+| `engine_cli/app.py` | 140 | 141 |
+| `engine_cli/metadata.py` | — | 134 |
+| `engine_cli/__init__.py` | 27 | 47 |
+| `engine_cli/__main__.py` | 6 | 6 |
+| `engines/core/command_builders.py` | 392 | 419 |
+
+The growth adds four configuration dataclasses, three low-level transformations,
+one composition function, native/module probe support and opt-in metadata. It
+adds no execution manager. `tests/test_execution_commands.py` adds 19 focused
+cases, including real shell fixtures and executing every default notebook cell.
+The optional staged observer is tested with a fake CP2K executable; scientific
+software and HPC services are not required.
+
+Final validation on December 8, 2026:
+
+- `.venv/bin/pytest -q -m 'not slow'`: **433 passed, 8 deselected**, 61.60 s,
+  outside the sandbox after the sandboxed dashboard API tests stalled.
+- Targeted Ruff lint and formatting checks for `engine_cli`, `engines` (including
+  the notebook), and the new tests: passed.
+- `.venv/bin/ty check engines engine_cli`: passed.
+- `git diff --check`: passed.
+
+Warnings were seven intentional missing-image diagnostics and an existing
+Starlette/httpx deprecation warning. No real engine, SIF, module stack or Slurm
+execution was verified. No compute allocations or image builds were attempted.

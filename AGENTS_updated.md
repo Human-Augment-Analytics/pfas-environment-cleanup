@@ -181,3 +181,26 @@ Updated 2026-12-08 during standalone engine builder implementation:
   dashboard, scheduler, database or scientific input-generation migration.
 - These task-specific choices supersede the earlier static-adapter-only and
   no-protocol guidance for this standalone architecture.
+
+Updated 2026-12-08 during native/module/Slurm standalone composition:
+
+- Centralize ordered composition in `engine_cli.build_command`: native workdir and
+  environment or Apptainer, optional srun, modules in one initialized shell, then
+  sbatch. Keep low-level constructors independently useful and free of execution.
+- Use frozen keyword-only ApptainerArgs, ModuleArgs, SrunArgs and SbatchArgs;
+  native is the default. Allocation and step resources are distinct, with omitted
+  step resources inheriting Slurm defaults. Never infer MPI strategy from an engine.
+- Prefer `sbatch_command` and `EngineCommandBuilder`; retain old names as aliases
+  for current CLI and Python consumers. Keep generalized probes bounded, explicit,
+  and allocation-free; login-node absence does not establish compute-node absence.
+- Scientific executable overrides belong on each builder; image and runtime
+  overrides belong on ApptainerArgs. CENSO's explicit dependency overrides must
+  match supplied config paths at preparation; do not silently rewrite configs.
+- Keep PACE's declarative reference at `containers/pace.toml`, read with tomllib,
+  and distinguish inventory confirmation from verified paths/scientific smoke.
+- Demonstrate JSON metadata alongside outputs without a provenance framework.
+  Observe the actual execution environment; keep requested configuration and
+  submission-side plans separate from compute-node facts. Hash actual SIF bytes.
+- Keep the default notebook executable without engines, SIFs, modules or Slurm.
+  External probes and execution are opt-in; persistent shared workdirs are required
+  for real submissions. Stop before dashboard integration.

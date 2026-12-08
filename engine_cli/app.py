@@ -76,6 +76,7 @@ def get_parser() -> argparse.ArgumentParser:
         ("apptainer-command", core.apptainer_command),
         ("apptainer-build", core.apptainer_build),
         ("apptainer-pull", core.apptainer_pull),
+        ("sbatch-command", core.sbatch_command),
         ("slurm-command", core.slurm_command),
     ):
         child = subparsers.add_parser(

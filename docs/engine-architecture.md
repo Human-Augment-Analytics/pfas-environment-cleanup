@@ -86,8 +86,9 @@ remain readable.
 The Environment catalog combines implemented operations, target availability
 and operator-recorded smoke coverage. Native runtime resolution checks files
 and executable permission. Image resolution checks the launcher and image
-identity. `engines.probe_commands` returns separately runnable executable
-and version checks for explicit execution in the target environment. ORCA
+identity. Standalone builders return separately runnable availability and version commands;
+`engine_cli.is_available` and `get_version` explicitly run bounded probes in the
+requested native/module/container environment. ORCA
 reports its version in the native calculation banner. A version probe or
 executable check does not establish scientific convergence.
 [ORCA installation test](https://www.faccts.de/docs/orca/6.1/tutorials/first_steps/install.html)
@@ -125,5 +126,7 @@ scheduling. Other dashboard adapters remain intact; their scientific input
 generation and output acceptance are outside this standalone iteration.
 
 The standalone `engines` CLI has been removed. `engine_cli` retains its existing
-CLI and low-level constructors. Its Apptainer consumer protocol does not import
-engines, and its generic Slurm constructor remains independent of both.
+CLI and low-level constructors. Its structural EngineCommandBuilder protocol does not import
+engines. `build_command` composes native/container setup, srun, modules and sbatch
+using independent low-level constructors. Metadata demonstration remains separate
+from the dashboard database.

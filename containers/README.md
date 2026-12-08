@@ -93,3 +93,14 @@ are auditable starting definitions, not bitwise reproducible builds. Conda solve
 success, CP2K executable naming and all native runtime behavior still require a
 successful build and smoke on the target. No container registry or automatic
 provisioning service is introduced.
+
+## Native and HPC comparison
+
+`pace.toml` is a declarative reference for user-confirmed December 8, 2026 CPU
+module stacks, with unverified paths and GPU capabilities clearly marked.
+It is not a verified dashboard runtime file. See
+[dated findings](../docs/pace-inventory-2026-12-08.md) and the
+[standalone API](../docs/standalone-engines.md) for native/module/Apptainer/srun/sbatch
+composition and the CP2K comparison notebook. Scientific executable overrides
+are independent of SIF and Apptainer executable overrides. No new image build
+or compute allocation was attempted for this extension.

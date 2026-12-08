@@ -696,7 +696,7 @@ minutes, minutes:seconds, or hours:minutes:seconds, optionally prefixed with day
 and a hyphen. Native commands, MPI launchers, thread settings, environment setup,
 and image availability remain caller concerns.
 
-`engine_cli/core.py` contains constructors, validation, and explicit container probes; `app.py` contains
+`engine_cli/core.py` contains native/container/module/srun/sbatch composition, validation, and bounded probes; `app.py` contains
 stdin parsing, argparse, and serialization. `__init__.py` exports the public
 functions and structural protocol and `__main__.py` invokes the CLI. The former script-generating
 `command` and `setup` interfaces have been removed.

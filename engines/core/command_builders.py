@@ -7,6 +7,7 @@ Scientific settings embedded in prepared inputs are deliberately left untouched.
 import re
 import shlex
 import shutil
+from configparser import ConfigParser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -57,13 +58,14 @@ class ORCACommandBuilder:
     INPUT_FILENAME: ClassVar[str] = "input.in"
 
     input_file: Path
+    executable: str = EXECUTABLE
     cpus: int = 1
 
     def __post_init__(self) -> None:
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.EXECUTABLE, self.INPUT_FILENAME]
+        return [self.executable, self.INPUT_FILENAME]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -74,7 +76,7 @@ class ORCACommandBuilder:
         )
 
     def get_availability_command(self) -> list[str]:
-        return _executable_probe(executables=(self.EXECUTABLE,))
+        return _executable_probe(executables=(self.executable,))
 
     def get_version_command(self) -> list[str] | None:
         return None
@@ -95,6 +97,7 @@ class XTBCommandBuilder:
     input_file: Path
     charge: int = 0
     multiplicity: int = 1
+    executable: str = EXECUTABLE
     cpus: int = 1
     optimize: bool = False
 
@@ -105,13 +108,14 @@ class XTBCommandBuilder:
             raise ValueError("charge must be an integer")
 
     def get_command(self) -> list[str]:
-        return xtb.XTBAdapter.get_command(
+        command = xtb.XTBAdapter.get_command(
             input_file=self.INPUT_FILENAME,
             charge=self.charge,
             multiplicity=self.multiplicity,
             cpus=self.cpus,
             optimize=self.optimize,
         )
+        return [self.executable, *command[1:]]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -122,10 +126,10 @@ class XTBCommandBuilder:
         )
 
     def get_availability_command(self) -> list[str]:
-        return _executable_probe(executables=(self.EXECUTABLE,))
+        return _executable_probe(executables=(self.executable,))
 
     def get_version_command(self) -> list[str] | None:
-        return [self.EXECUTABLE, "--version"]
+        return [self.executable, "--version"]
 
     def parse_version(self, *, output: str) -> str | None:
         return _version(output=output, pattern="xtb\\s+version\\s+" + VERSION_NUMBER)
@@ -142,13 +146,14 @@ class QuantumESPRESSOCommandBuilder:
 
     input_file: Path
     pseudopotentials: tuple[Path, ...]
+    executable: str = EXECUTABLE
     cpus: int = 1
 
     def __post_init__(self) -> None:
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.EXECUTABLE, "-in", self.INPUT_FILENAME]
+        return [self.executable, "-in", self.INPUT_FILENAME]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -161,10 +166,10 @@ class QuantumESPRESSOCommandBuilder:
         )
 
     def get_availability_command(self) -> list[str]:
-        return _executable_probe(executables=(self.EXECUTABLE,))
+        return _executable_probe(executables=(self.executable,))
 
     def get_version_command(self) -> list[str] | None:
-        return [self.EXECUTABLE, "-version"]
+        return [self.executable, "-version"]
 
     def parse_version(self, *, output: str) -> str | None:
         return _version(
@@ -187,13 +192,14 @@ class CP2KCommandBuilder:
     input_file: Path
     basis_file: Path
     potential_file: Path
+    executable: str = EXECUTABLE
     cpus: int = 1
 
     def __post_init__(self) -> None:
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.EXECUTABLE, "-i", self.INPUT_FILENAME]
+        return [self.executable, "-i", self.INPUT_FILENAME]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -209,10 +215,10 @@ class CP2KCommandBuilder:
         )
 
     def get_availability_command(self) -> list[str]:
-        return _executable_probe(executables=(self.EXECUTABLE,))
+        return _executable_probe(executables=(self.executable,))
 
     def get_version_command(self) -> list[str] | None:
-        return [self.EXECUTABLE, "--version"]
+        return [self.executable, "--version"]
 
     def parse_version(self, *, output: str) -> str | None:
         return _version(
@@ -233,8 +239,11 @@ class CRESTCommandBuilder:
     input_file: Path
     charge: int = 0
     multiplicity: int = 1
+    executable: str = EXECUTABLE
     cpus: int = 1
     quick: bool = False
+
+    xtb_executable: str = XTBCommandBuilder.EXECUTABLE
 
     BLAS_THREAD_ENV: ClassVar[str] = "OPENBLAS_NUM_THREADS"
 
@@ -246,7 +255,7 @@ class CRESTCommandBuilder:
 
     def get_command(self) -> list[str]:
         return [
-            self.EXECUTABLE,
+            self.executable,
             self.INPUT_FILENAME,
             "--gfn2",
             "-T",
@@ -269,12 +278,10 @@ class CRESTCommandBuilder:
         )
 
     def get_availability_command(self) -> list[str]:
-        return _executable_probe(
-            executables=(self.EXECUTABLE, XTBCommandBuilder.EXECUTABLE)
-        )
+        return _executable_probe(executables=(self.executable, self.xtb_executable))
 
     def get_version_command(self) -> list[str] | None:
-        return [self.EXECUTABLE, "--version"]
+        return [self.executable, "--version"]
 
     def parse_version(self, *, output: str) -> str | None:
         return _version(
@@ -295,8 +302,11 @@ class CENSOCommandBuilder:
 
     input_file: Path
     config_file: Path
+    xtb_executable: str = XTBCommandBuilder.EXECUTABLE
+    orca_executable: str = ORCACommandBuilder.EXECUTABLE
     charge: int = 0
     multiplicity: int = 1
+    executable: str = EXECUTABLE
     cpus: int = 1
 
     def __post_init__(self) -> None:
@@ -307,7 +317,7 @@ class CENSOCommandBuilder:
 
     def get_command(self) -> list[str]:
         return [
-            self.EXECUTABLE,
+            self.executable,
             "-i",
             self.INPUT_FILENAME,
             "--refinement",
@@ -327,6 +337,7 @@ class CENSOCommandBuilder:
         return xtb.XTBAdapter.get_environment(cpus=self.WORKER_THREADS)
 
     def prepare_workdir(self, *, workdir: Path) -> Path:
+        self._validate_dependency_paths()
         return _prepare(
             workdir=workdir,
             files=(
@@ -335,17 +346,32 @@ class CENSOCommandBuilder:
             ),
         )
 
+    def _validate_dependency_paths(self) -> None:
+        """Explicit dependency overrides must agree with the supplied CENSO config."""
+        overrides = {
+            "xtb": (self.xtb_executable, XTBCommandBuilder.EXECUTABLE),
+            "orca": (self.orca_executable, ORCACommandBuilder.EXECUTABLE),
+        }
+        if all(value == default for value, default in overrides.values()):
+            return
+        config = ConfigParser(interpolation=None)
+        with self.config_file.open(encoding="utf-8") as stream:
+            config.read_file(stream)
+        for name, (value, default) in overrides.items():
+            if value != default and config.get("paths", name, fallback=None) != value:
+                raise ValueError(f"CENSO [paths] {name} must match {value!r}")
+
     def get_availability_command(self) -> list[str]:
         return _executable_probe(
             executables=(
-                self.EXECUTABLE,
-                XTBCommandBuilder.EXECUTABLE,
-                ORCACommandBuilder.EXECUTABLE,
+                self.executable,
+                self.xtb_executable,
+                self.orca_executable,
             )
         )
 
     def get_version_command(self) -> list[str] | None:
-        return [self.EXECUTABLE, "--version"]
+        return [self.executable, "--version"]
 
     def parse_version(self, *, output: str) -> str | None:
         return _version(
@@ -364,13 +390,14 @@ class PySCFCommandBuilder:
 
     driver: Path
     inputs: tuple[Path, ...]
+    executable: str = EXECUTABLE
     cpus: int = 1
 
     def __post_init__(self) -> None:
         xtb.positive_integer(name="cpus", value=self.cpus)
 
     def get_command(self) -> list[str]:
-        return [self.EXECUTABLE, "-I", self.INPUT_FILENAME]
+        return [self.executable, "-I", self.INPUT_FILENAME]
 
     def get_environment(self) -> dict[str, str]:
         return xtb.XTBAdapter.get_environment(cpus=self.cpus)
@@ -383,10 +410,10 @@ class PySCFCommandBuilder:
         )
 
     def get_availability_command(self) -> list[str]:
-        return [self.EXECUTABLE, "-I", "-c", "import pyscf"]
+        return [self.executable, "-I", "-c", "import pyscf"]
 
     def get_version_command(self) -> list[str] | None:
-        return [self.EXECUTABLE, "-I", "-c", "import pyscf; print(pyscf.__version__)"]
+        return [self.executable, "-I", "-c", "import pyscf; print(pyscf.__version__)"]
 
     def parse_version(self, *, output: str) -> str | None:
         return _version(output=output, pattern="^\\s*" + VERSION_NUMBER)
