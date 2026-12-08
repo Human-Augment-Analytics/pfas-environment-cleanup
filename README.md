@@ -639,30 +639,64 @@ The dashboard also supports selection from filtered tiles/rows, bulk preparation
 and QE batches, persistent queue controls, and optional Apptainer memory isolation
 with bounded parallel container jobs. See [dashboard setup and queue documentation](docs/dashboard.md#selected-batches-and-job-queue).
 
-### Minimal engine command CLI
+### Composable engine command CLI
 
-From the repository root, use Python 3.12 or later to print Bash scripts without
-installing dashboard dependencies. Nothing is executed or written by the CLI.
+Use Python 3.12 or later from the repository root. This standard-library-only
+library prints one shell-quoted argument vector, without executing commands,
+inspecting images, or creating files.
 
-```bash
-python -m engine_cli command --local --native -- pw.x -in input.in
-python -m engine_cli command --apptainer --image qe.sif -- pw.x -in input.in
-python -m engine_cli command --slurm --mem 4G --time 00:30:00 -- orca input.in > job.sh
-sbatch job.sh
-python -m engine_cli command --slurm --apptainer --image qe.sif -- pw.x -in input.in | sbatch
-python -m engine_cli setup --module quantum-espresso --module-init /path/to/modules.sh
-python -m engine_cli setup --venv .venv
-python -m engine_cli setup --definition containers/chemistry.def --image qe.sif
+```python
+import shlex
+from engine_cli import apptainer_command, slurm_command
+
+argv = ["pw.x", "-in", "input.in"]
+argv = apptainer_command(argv=argv, image="qe.sif", workdir="/calculations/001")
+argv = slurm_command(argv=argv, cpus_per_task=8, mem="16G")
+print(shlex.join(argv))
 ```
 
-Use `--help` after either subcommand for options. Local and native are defaults.
-Pipe local output into `bash` to run it. Source setup output to affect your current
-shell: `source <(python -m engine_cli setup --venv .venv)`.
-Setup options also work on `command`; virtual environment activation applies only
-to native execution. Software installations and native scientific inputs remain
-externally managed. Paths are resolved when printing; Slurm needs those paths on
-the execution host. Apptainer exposes `--workdir` (default: current directory) at
-`/work`; supporting files must be in that directory or the image.
-MPI launchers and thread settings remain explicit in your native command.
-Slurm requests one node, one task, and one CPU per task unless task/CPU flags are
-supplied. No configuration files, engine presets, monitoring, or automatic setup.
+Every intermediate list is usable with `subprocess.run()`. Public signatures
+(`Sequence` and `Mapping` are from `collections.abc`):
+
+```python
+apptainer_command(*, argv: Sequence[str], image: str, workdir: str,
+                  env: Mapping[str, str] | None = None,
+                  binds: Sequence[str] = ()) -> list[str]
+apptainer_build(*, image: str, definition: str, fakeroot: bool = False) -> list[str]
+apptainer_pull(*, image: str, uri: str) -> list[str]
+slurm_command(*, argv: Sequence[str], ntasks: int | None = None,
+              cpus_per_task: int | None = None, mem: str | None = None,
+              time: str | None = None, partition: str | None = None,
+              account: str | None = None, qos: str | None = None) -> list[str]
+```
+
+```bash
+python -m engine_cli apptainer-command --image qe.sif --workdir /calculations/001 -- pw.x -in input.in
+printf '%s\n' 'pw.x -in input.in' |
+  python -m engine_cli apptainer-command --image qe.sif --workdir /calculations/001 |
+  python -m engine_cli slurm-command --cpus-per-task 8 --mem 16G
+python -m engine_cli apptainer-build --image qe.sif --definition containers/chemistry.def --fakeroot
+python -m engine_cli apptainer-pull --image qe.sif --uri docker://example/qe
+```
+
+Use `--help` on any subcommand. Supply arguments after `--` or shell-quoted text
+on stdin; supplying both is an error. Stdin uses `shlex.split()`: shell operators
+and expansions are literal arguments. Output uses `shlex.join()`, including inside
+Slurm's `--wrap`. Inspect, save, or append `| bash` to execute the output (and
+submit an sbatch command). This output is not a batch script to pipe to sbatch.
+
+Paths remain literal. Prefer absolute host paths when execution may happen from
+another directory or host. The required work directory is bound to `/work` and
+used as the container working directory. Repeat `--bind` for additional Apptainer
+mount specifications and `--env NAME=VALUE` for explicit container variables.
+
+Omitted Slurm resources use scheduler defaults. Counts must be positive integers;
+memory accepts a positive integer with an optional K/M/G/T suffix. Time accepts
+minutes, minutes:seconds, or hours:minutes:seconds, optionally prefixed with days
+and a hyphen. Native commands, MPI launchers, thread settings, environment setup,
+and image availability remain caller concerns.
+
+`engine_cli/core.py` contains pure constructors and validation; `app.py` contains
+stdin parsing, argparse, and serialization. `__init__.py` exports the four public
+functions and `__main__.py` invokes the CLI. The former script-generating
+`command` and `setup` interfaces have been removed.

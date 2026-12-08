@@ -1,113 +1,113 @@
-"""Render explicit Bash setup and launch scripts without executing them."""
+"""Pure constructors for independently executable argument vectors."""
 
+import re
 import shlex
-from pathlib import Path
+from collections.abc import Mapping, Sequence
 
-HEADER = ["#!/bin/bash", "set -euo pipefail"]
-RESOURCE_NAMES = (
-    "ntasks",
-    "cpus-per-task",
-    "mem",
-    "time",
-    "partition",
-    "account",
-    "qos",
-)
+CONTAINER_WORKDIR = "/work"
+MEMORY_PATTERN = r"[1-9][0-9]*(?:[KMGTkmgt])?"
+TIME_PATTERN = r"(?:[0-9]+-)?[0-9]+(?::[0-5][0-9]){0,2}"
+ENVIRONMENT_NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
-def absolute(value: str) -> str:
-    return str(Path(value).expanduser().absolute())
+def require_command(*, argv: Sequence[str]) -> None:
+    if not argv or not argv[0]:
+        raise ValueError("Supply a command after -- or as shell-quoted text on stdin")
+    if any("\0" in argument for argument in argv):
+        raise ValueError("Command arguments cannot contain NUL characters")
 
 
-def setup_lines(
-    *, modules: list[str], module_init: str | None, venv: str | None
-) -> list[str]:
-    lines: list[str] = []
-    if module_init:
-        lines.append(shlex.join(["source", absolute(module_init)]))
-    if modules:
-        lines.append(shlex.join(["module", "load", *modules]))
-    if venv:
-        lines.append(shlex.join(["source", str(Path(absolute(venv)) / "bin/activate")]))
-    return lines
-
-
-def main(
+def apptainer_command(
     *,
-    action: str,
-    slurm: bool,
-    apptainer: bool,
-    image: str | None,
-    definition: str | None,
+    argv: Sequence[str],
+    image: str,
     workdir: str,
-    modules: list[str],
-    module_init: str | None,
-    venv: str | None,
-    resources: dict[str, str],
-    command: list[str],
-) -> str:
-    if apptainer and venv:
-        raise ValueError("--venv cannot be used with --apptainer")
-    setup = setup_lines(modules=modules, module_init=module_init, venv=venv)
-    if action == "setup":
-        return render_setup(setup, definition, image)
-    if definition:
-        raise ValueError("--definition is only available for setup")
-    if not command:
-        raise ValueError("Supply a native command after --")
-    if bool(image) != apptainer:
-        raise ValueError("--image and --apptainer must be supplied together")
-    return render_command(command, setup, workdir, image, slurm, resources)
+    env: Mapping[str, str] | None = None,
+    binds: Sequence[str] = (),
+) -> list[str]:
+    """Wrap a native command; paths are literal and must be valid at execution."""
+    require_command(argv=argv)
+    if not image or not workdir:
+        raise ValueError("image and workdir must be nonempty")
+    command = [
+        "apptainer",
+        "exec",
+        "--bind",
+        f"{workdir}:{CONTAINER_WORKDIR}",
+        "--pwd",
+        CONTAINER_WORKDIR,
+    ]
+    # Preserve explicit mount order and avoid interpreting environment values as shell text.
+    for bind in binds:
+        command.extend(["--bind", bind])
+    for name, value in (env or {}).items():
+        if not re.fullmatch(ENVIRONMENT_NAME_PATTERN, name):
+            raise ValueError(f"Invalid environment variable name: {name!r}")
+        command.extend(["--env", f"{name}={value}"])
+    return [*command, image, *argv]
 
 
-def render_setup(setup: list[str], definition: str | None, image: str | None) -> str:
-    if bool(definition) != bool(image):
-        raise ValueError("Image builds require both --definition and --image")
-    if definition and image:
-        setup.append(
-            shlex.join(["apptainer", "build", absolute(image), absolute(definition)])
-        )
-    if not setup:
-        raise ValueError("Supply modules, environment activation, or an image build")
-    return "\n".join([*HEADER, *setup, ""])
+def apptainer_build(
+    *, image: str, definition: str, fakeroot: bool = False
+) -> list[str]:
+    """Construct a build without inspecting the definition or destination."""
+    if not image or not definition:
+        raise ValueError("image and definition must be nonempty")
+    return [
+        "apptainer",
+        "build",
+        *(["--fakeroot"] if fakeroot else []),
+        image,
+        definition,
+    ]
 
 
-def render_command(
-    command: list[str],
-    setup: list[str],
-    workdir: str,
-    image: str | None,
-    slurm: bool,
-    resources: dict[str, str],
-) -> str:
-    directives: list[str] = []
-    if resources and not slurm:
-        raise ValueError("Slurm resources require --slurm")
-    if slurm:
-        allocation = {"ntasks": "1", "cpus-per-task": "1", **resources}
-        directives = ["#SBATCH --nodes=1"] + [
-            f"#SBATCH --{key}={shlex.quote(value)}" for key, value in allocation.items()
-        ]
-    if image:
-        command = [
-            "apptainer",
-            "exec",
-            "--bind",
-            f"{absolute(workdir)}:/work",
-            "--pwd",
-            "/work",
-            absolute(image),
-            *command,
-        ]
-    # Scheduler directives must precede the first executable shell statement.
-    return "\n".join(
-        [
-            HEADER[0],
-            *directives,
-            HEADER[1],
-            shlex.join(["cd", "--", absolute(workdir)]),
-            *setup,
-            shlex.join(["exec", *command]),
-            "",
-        ]
-    )
+def apptainer_pull(*, image: str, uri: str) -> list[str]:
+    """Construct a pull without downloading anything."""
+    if not image or not uri:
+        raise ValueError("image and uri must be nonempty")
+    return ["apptainer", "pull", image, uri]
+
+
+def slurm_command(
+    *,
+    argv: Sequence[str],
+    ntasks: int | None = None,
+    cpus_per_task: int | None = None,
+    mem: str | None = None,
+    time: str | None = None,
+    partition: str | None = None,
+    account: str | None = None,
+    qos: str | None = None,
+) -> list[str]:
+    """Wrap any command in sbatch; omitted resources use scheduler defaults."""
+    require_command(argv=argv)
+    command = ["sbatch"]
+    for name, value in (("ntasks", ntasks), ("cpus-per-task", cpus_per_task)):
+        if value is not None:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+            command.append(f"--{name}={value}")
+    # Validate scheduler values separately from shell quoting of the wrapped command.
+    resources = {
+        "mem": mem,
+        "time": time,
+        "partition": partition,
+        "account": account,
+        "qos": qos,
+    }
+    for name, value in resources.items():
+        if value is not None:
+            validate_resource(name=name, value=value)
+            command.append(f"--{name}={value}")
+    return [*command, "--wrap", shlex.join(argv)]
+
+
+def validate_resource(*, name: str, value: str) -> None:
+    if not value or any(
+        character.isspace() or character == "\0" for character in value
+    ):
+        raise ValueError(f"{name} must be nonempty and contain no whitespace or NUL")
+    pattern = {"mem": MEMORY_PATTERN, "time": TIME_PATTERN}.get(name)
+    if pattern and not re.fullmatch(pattern, value):
+        raise ValueError(f"Invalid {name}: {value!r}")

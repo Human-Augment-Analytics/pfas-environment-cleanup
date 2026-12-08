@@ -1,5 +1,6 @@
 # Remember the location when sourced so slide exports work from any directory.
 PF_ALIASES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+alias pf_cli='uv run --no-default-groups python -m engine_cli'
 
 pf_print_line() {
     awk -v n="$1" 'NR == n'

@@ -134,3 +134,18 @@ Updated 2026-12-08 during the minimal CLI implementation:
 - CLI help must teach usage: show examples, explain flags and defaults, use a
   meaningful program name, show top-level help on bare invocation, and show
   subcommand-specific guidance for missing required command input.
+
+Updated 2026-12-08 during composable standalone CLI refactoring:
+
+- Represent commands as argument vectors. Compose pure, keyword-only functions
+  for Apptainer exec/build/pull and generic sbatch --wrap construction.
+- Keep the standalone CLI standard-library-only with two small implementation
+  files. Avoid runtime abstractions, registries, configuration objects, and
+  redundant compatibility interfaces.
+- Serialize with shlex.join and parse stdin with shlex.split. Accept explicit
+  arguments or stdin, reject both, and treat stdin as an argument vector rather
+  than a shell program. Require an explicit container working directory.
+- Separate construction from discovery, filesystem operations, execution,
+  scientific engines, and dashboard scheduling.
+- Keep entry points together at the bottom, dispatch with argparse function
+  defaults, and match parser destinations to constructor keyword parameters.

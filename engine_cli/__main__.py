@@ -3,4 +3,4 @@
 from engine_cli import app
 
 if __name__ == "__main__":
-    app.main()
+    app.main_from_argv()
