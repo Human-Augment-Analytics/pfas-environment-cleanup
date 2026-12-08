@@ -162,3 +162,22 @@ Updated 2026-12-08 during standalone xTB extraction:
 - Retain dashboard bridges only for concrete reviewed-input, runtime, provenance,
   parsing, monitoring, and scheduling capabilities. Preserve direct Slurm scripts
   and runtime guards during incremental native command extraction.
+
+Updated 2026-12-08 during standalone engine builder implementation:
+
+- Use frozen, keyword-only dataclasses holding calculation options directly for
+  native command builders. Keep all seven in one cohesive implementation module;
+  avoid separate settings classes, registries, inheritance and engine CLIs.
+- The Apptainer consumer owns its structural protocol. Compose native commands,
+  container commands and Slurm commands explicitly; staging and bounded probes
+  are separate operations. Construction must not execute or prepare anything.
+- Stage supplied native inputs only into empty workdirs, never overwrite results,
+  and use staged basenames or /work references. Preserve scientific deck settings.
+- Store standalone definitions alongside ignored generated SIF images. Pin known
+  scientific versions, cite installation sources, and mark unbuilt definitions
+  unverified. Keep licensed ORCA installations private under .container-build/.
+- Retain the existing pure xTB adapter for dashboard compatibility until reviewed
+  lifecycle consumers can accept builders. Do not broaden this work into a
+  dashboard, scheduler, database or scientific input-generation migration.
+- These task-specific choices supersede the earlier static-adapter-only and
+  no-protocol guidance for this standalone architecture.

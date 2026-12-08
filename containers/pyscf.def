@@ -1,0 +1,19 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+# UNVERIFIED until built and scientifically smoke-tested on the target host.
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends python3-venv libgomp1
+    python3 -m venv /opt/engine
+    /opt/engine/bin/pip install --prefer-binary pyscf==2.15.1
+
+%environment
+    export PATH=/opt/engine/bin:/opt/orca:/usr/bin:/bin
+    export OMP_NUM_THREADS=1
+    export OPENBLAS_NUM_THREADS=1
+
+%test
+    /opt/engine/bin/python -I -c 'import pyscf; print(pyscf.__version__)'

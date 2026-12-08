@@ -1,0 +1,25 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+# UNVERIFIED until built and scientifically smoke-tested on the target host.
+%files
+    containers/install-miniforge.sh /tmp/install-miniforge.sh
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates curl bzip2
+    /bin/sh /tmp/install-miniforge.sh
+    /opt/conda/bin/conda create -y -p /opt/engine -c conda-forge crest=3.0.2 xtb=6.7.1
+    /opt/conda/bin/conda clean -afy
+
+%environment
+    export PATH=/opt/engine/bin:/opt/orca:/usr/bin:/bin
+    export OMP_NUM_THREADS=1
+    export OPENBLAS_NUM_THREADS=1
+
+%test
+    export PATH=/opt/engine/bin:$PATH
+    crest --version
+    xtb --version

@@ -1,8 +1,13 @@
-"""Pure constructors for independently executable argument vectors."""
+"""Command composition and explicit, bounded Apptainer availability probes."""
 
 import re
 import shlex
+import subprocess
+import warnings
 from collections.abc import Mapping, Sequence
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import ClassVar, Protocol, runtime_checkable
 
 CONTAINER_WORKDIR = "/work"
 MEMORY_PATTERN = r"[1-9][0-9]*(?:[KMGTkmgt])?"
@@ -111,3 +116,103 @@ def validate_resource(*, name: str, value: str) -> None:
     pattern = {"mem": MEMORY_PATTERN, "time": TIME_PATTERN}.get(name)
     if pattern and not re.fullmatch(pattern, value):
         raise ValueError(f"Invalid {name}: {value!r}")
+
+
+# This structural contract belongs to the consumer, not to individual engines.
+
+PROBE_TIMEOUT_SECONDS = 15
+
+
+@runtime_checkable
+class ApptainerCommandBuilder(Protocol):
+    IMAGE: ClassVar[str]
+    DEFINITION: ClassVar[str]
+
+    def get_command(self) -> list[str]: ...
+    def get_environment(self) -> dict[str, str]: ...
+    def prepare_workdir(self, *, workdir: Path) -> Path: ...
+    def get_availability_command(self) -> list[str]: ...
+    def get_version_command(self) -> list[str] | None: ...
+    def parse_version(self, *, output: str) -> str | None: ...
+
+
+def apptainer_command_from_builder(
+    *, builder: ApptainerCommandBuilder, workdir: Path, container_dir: Path
+) -> list[str]:
+    """Compose without staging files, checking availability, or running anything."""
+    return apptainer_command(
+        argv=builder.get_command(),
+        image=str(container_dir.absolute() / builder.IMAGE),
+        workdir=str(workdir.absolute()),
+        env=builder.get_environment(),
+    )
+
+
+def apptainer_build_from_builder(
+    *, builder: ApptainerCommandBuilder, container_dir: Path, fakeroot: bool = False
+) -> list[str]:
+    return apptainer_build(
+        image=str(container_dir.absolute() / builder.IMAGE),
+        definition=str(container_dir.absolute() / builder.DEFINITION),
+        fakeroot=fakeroot,
+    )
+
+
+def image_exists(*, builder: ApptainerCommandBuilder, container_dir: Path) -> bool:
+    return (container_dir / builder.IMAGE).is_file()
+
+
+def _probe(
+    *, builder: ApptainerCommandBuilder, container_dir: Path, argv: Sequence[str]
+) -> str | None:
+    """Run a bounded, isolated probe; warn with captured diagnostics on failure."""
+    if not image_exists(builder=builder, container_dir=container_dir):
+        return None
+    with TemporaryDirectory(prefix="engine-probe-") as directory:
+        command = apptainer_command(
+            argv=argv,
+            image=str(container_dir.absolute() / builder.IMAGE),
+            workdir=directory,
+            env=builder.get_environment(),
+        )
+        try:
+            result = subprocess.run(
+                command,
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                timeout=PROBE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            warnings.warn(f"Engine probe failed: {error}", RuntimeWarning, stacklevel=2)
+            return None
+    output = result.stdout + "\n" + result.stderr
+    if result.returncode:
+        warnings.warn(
+            f"Engine probe exited {result.returncode}: {output}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return None
+    return output
+
+
+def is_available(*, builder: ApptainerCommandBuilder, container_dir: Path) -> bool:
+    """Check the image and required executables, independently of version identity."""
+    return (
+        _probe(
+            builder=builder,
+            container_dir=container_dir,
+            argv=builder.get_availability_command(),
+        )
+        is not None
+    )
+
+
+def get_version(*, builder: ApptainerCommandBuilder, container_dir: Path) -> str | None:
+    command = builder.get_version_command()
+    if command is None:
+        return None
+    output = _probe(builder=builder, container_dir=container_dir, argv=command)
+    return builder.parse_version(output=output) if output is not None else None

@@ -54,3 +54,23 @@ Make the code as straightforward as possible without sacrificing correctness.
 - Aim for functions of no more than about 20 lines. Break longer functions into focused, well-named subfunctions rather than leaving large orchestration blocks intact.
 - Add a short leading comment for each logical block of roughly 5–10 lines, explaining its purpose or non-obvious assumptions.
 - If a function genuinely cannot be broken up safely or clearly, explain the concrete reason in its docstring. Do not use a docstring exception to avoid a straightforward refactor.
+
+## Standalone scientific engine architecture
+
+- Keep the seven frozen, keyword-only command builders together in
+  `engines/core/command_builders.py`. Accept prepared native inputs; do not add
+  settings classes, registries, inheritance, an engines CLI, or dashboard imports.
+- Keep the structural `ApptainerCommandBuilder` protocol with its consumer in
+  `engine_cli/core.py`. Construct native, Apptainer and Slurm argv separately.
+  Keep file preparation, bounded availability/version probes and execution explicit.
+- Preparation requires an empty working directory and never overwrites results.
+  Prepared decks/drivers must reference staged basenames or `/work` paths.
+- Keep definitions in `containers/` beside ignored SIF images. Use known scientific
+  versions, cite installation sources, and label unbuilt definitions unverified.
+  Keep licensed ORCA installations and downloaded build inputs in `.container-build/`.
+- Retain `engines.xtb.XTBAdapter` for the dashboard's reviewed lifecycle consumers.
+  Reassess integration separately; do not extend this library work into job stores,
+  workflow orchestration, runtime discovery or scientific output parsing.
+- Validate with `.venv/bin/pytest -q -m 'not slow'`, targeted Ruff formatting/lint,
+  and `.venv/bin/ty check engines engine_cli`. API lifecycle tests may require
+  execution outside the sandbox; container builds need working host fakeroot.

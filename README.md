@@ -696,71 +696,39 @@ minutes, minutes:seconds, or hours:minutes:seconds, optionally prefixed with day
 and a hyphen. Native commands, MPI launchers, thread settings, environment setup,
 and image availability remain caller concerns.
 
-`engine_cli/core.py` contains pure constructors and validation; `app.py` contains
-stdin parsing, argparse, and serialization. `__init__.py` exports the four public
-functions and `__main__.py` invokes the CLI. The former script-generating
+`engine_cli/core.py` contains constructors, validation, and explicit container probes; `app.py` contains
+stdin parsing, argparse, and serialization. `__init__.py` exports the public
+functions and structural protocol and `__main__.py` invokes the CLI. The former script-generating
 `command` and `setup` interfaces have been removed.
 
-### Standalone xTB adapter
+### Standalone engine builders
 
-`engines/xtb.py` owns native GFN2-xTB flags and thread requirements.
-`engines/app.py` owns argparse and shell serialization; `__main__.py` is the
-entry point and `__init__.py` documents the package. There are no third-party
-dependencies. Neither `engines` nor `engine_cli` imports the other or the dashboard.
-
-```text
-XTBAdapter.get_command(*, input_file: str, charge: int = 0,
-                       multiplicity: int = 1, cpus: int = 1,
-                       optimize: bool = False) -> list[str]
-XTBAdapter.get_environment(*, cpus: int) -> dict[str, str]
-```
-
-The signatures above describe the API; a runnable composition is:
+`engines.core.command_builders` provides frozen, keyword-only dataclasses for
+ORCA, xTB, Quantum ESPRESSO, CP2K, CREST, CENSO and PySCF. The standalone
+`engines` CLI has been removed; `python -m engine_cli` remains available.
 
 ```python
+from pathlib import Path
 import shlex
-from engines.xtb import XTBAdapter
-from engine_cli import apptainer_command, slurm_command
+from engines.core.command_builders import XTBCommandBuilder
+from engine_cli import apptainer_command_from_builder, slurm_command
 
-argv = XTBAdapter.get_command(input_file="geometry.xyz", charge=-1, cpus=4)
-argv = apptainer_command(
-    argv=argv, image="xtb.sif", workdir="/calculations/001",
-    env=XTBAdapter.get_environment(cpus=4),
+builder = XTBCommandBuilder(input_file=Path("geometry.xyz"), cpus=4, optimize=True)
+workdir = builder.prepare_workdir(workdir=Path("calculation-001"))
+argv = apptainer_command_from_builder(
+    builder=builder, workdir=workdir, container_dir=Path("containers"),
 )
-argv = slurm_command(argv=argv, cpus_per_task=4, mem="8G")
-print(shlex.join(argv))
+print(shlex.join(slurm_command(argv=argv, cpus_per_task=4, mem="8G")))
 ```
 
-For direct execution, pass the native argv to `subprocess.run(argv, check=True)`.
-To apply thread limits on the host, pass
-`env={**os.environ, **XTBAdapter.get_environment(cpus=4)}` as well. Command
-construction itself never reads the environment, checks software, reads XYZ,
-creates files, or launches a calculation. Callers validate geometry and its
-electron-count/spin consistency; the adapter checks positive CPU/multiplicity
-counts, integer charge, and a nonempty input path that cannot be an option.
-Use `./` for a relative filename beginning with a hyphen.
+Construction is pure; preparation explicitly copies to an empty directory.
+Probes explicitly execute bounded checks. Neither construction nor probes build
+images. Decks and drivers must reference staged basenames or `/work` paths.
+See [the executable walkthrough](engines/sketch/example.ipynb),
+[standalone architecture and API](docs/standalone-engines.md), and
+[container installation sources and verification status](containers/README.md).
 
-```bash
-python -m engines xtb --input-file geometry.xyz --charge -1 --multiplicity 1 --cpus 4 |
-  python -m engine_cli apptainer-command --image xtb.sif --workdir /calculations/001 \
-    --env OMP_NUM_THREADS=4 --env OPENBLAS_NUM_THREADS=4 \
-    --env MKL_NUM_THREADS=4 --env NUMEXPR_NUM_THREADS=4 |
-  python -m engine_cli slurm-command --cpus-per-task 4 --mem 8G
-```
-
-Add `--optimize` for optimization; the default is explicit `--sp`. Both use
-`--gfn 2`, `--parallel CPUS`, `--chrg CHARGE`, and `--uhf MULTIPLICITY_MINUS_ONE`.
-The four environment variables match the existing dashboard thread limits.
-Inspect the output, save it, or append `| bash` to submit it.
-
-The dashboard xTB module retains scientific preparation, protocol labeling,
-output parsing, and a bridge from ordinary argv/environment values into its
-existing reviewed job specifications. Its former `arguments()` implementation
-has been removed. The bridge remains necessary until dashboard consumers can
-use ordinary values directly without losing runtime resolution, provenance,
-image checksums, monitoring, or scheduler recovery. Dashboard Slurm execution
-still uses its existing direct batch scripts, not this CLI's `--wrap` helper.
-Other engines remain unchanged. A next migration must preserve its native input
-artifacts, operation validation, supporting-file dependencies, protocol settings,
-and output acceptance before moving command generation out of the dashboard;
-no shared adapter interface is required yet.
+The dashboard continues using `engines.xtb.XTBAdapter`. Its reviewed input,
+runtime, provenance, result parsing, monitoring and direct Slurm lifecycle remain
+unchanged. This compatibility interface remains until those consumers can use
+builder instances while preserving those capabilities.

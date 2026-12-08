@@ -114,22 +114,16 @@ The archived recipe reproduces the inputs and launch. The current CREST
 preset keeps the engine's default random-number behavior and does not claim
 bitwise repeatability for a stochastic search.
 
-## Standalone xTB command boundary
+## Standalone command boundary
 
-`engines.xtb.XTBAdapter` now constructs native GFN2 argv and thread environment
-requirements from keyword-only ordinary Python values. It performs no I/O and
-knows no execution environment. `engines.app` prints those commands with
-`shlex.join`; call sites compose them with independent `engine_cli` constructors.
-See the README's standalone xTB examples and public signatures.
+All seven engines have independently usable immutable command builders in
+`engines.core.command_builders`; see [standalone architecture](standalone-engines.md).
+The dashboard xTB adapter still consumes `engines.xtb.XTBAdapter`, the same pure
+GFN2 command implementation used by the xTB builder. The dashboard bridge keeps
+reviewed artifacts, runtime resolution, provenance, parsing, monitoring and
+scheduling. Other dashboard adapters remain intact; their scientific input
+generation and output acceptance are outside this standalone iteration.
 
-The dashboard xTB adapter consumes those values and translates them into its
-existing `CommandSpec`, `EnvironmentVariable`, and `EngineJobSpec`. This bridge
-provides reviewed artifact/protocol packaging, runtime configuration, and native
-output acceptance; it is not a second command generator. It remains until those
-consumers can accept ordinary values while preserving the reviewed lifecycle.
-Geometry/spin validation, availability and smoke gates, configured executable
-paths, isolated containers with image guards, monitoring and direct Slurm scripts
-remain in their existing modules. Quick-protocol labels are preserved verbatim;
-this extraction does not add solvent flags or reinterpret existing provenance.
-Only xTB native command generation has moved. Other engines and their supporting
-file requirements remain in the dashboard for a later, separately tested slice.
+The standalone `engines` CLI has been removed. `engine_cli` retains its existing
+CLI and low-level constructors. Its Apptainer consumer protocol does not import
+engines, and its generic Slurm constructor remains independent of both.

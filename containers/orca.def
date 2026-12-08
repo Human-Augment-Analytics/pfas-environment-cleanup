@@ -1,0 +1,19 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+# UNVERIFIED until built and scientifically smoke-tested on the target host.
+# Supply a complete, manually licensed and extracted Linux installation.
+%files
+    .container-build/orca/ /opt/orca/
+
+%post
+    set -eu
+    test -x /opt/orca/orca
+
+%environment
+    export PATH=/opt/engine/bin:/opt/orca:/usr/bin:/bin
+    export OMP_NUM_THREADS=1
+    export OPENBLAS_NUM_THREADS=1
+
+%test
+    test -x /opt/orca/orca
