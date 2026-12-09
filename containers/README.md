@@ -10,6 +10,22 @@ Keep all downloaded installers, proprietary artifacts and temporary files under
 apptainer build --fakeroot containers/xtb.sif containers/xtb.def
 ```
 
+On WSL, if fakeroot fails with
+`FATAL: failed to mount binfmt_misc filesystem: invalid argument`, building with
+`sudo apptainer build` instead was confirmed to get past that host failure:
+
+```bash
+sudo apptainer build containers/xtb.sif containers/xtb.def
+```
+
+That attempt subsequently failed because the bootstrap script staged under `/tmp`
+was unavailable in `%post`; it did not complete the image. The Miniforge-based
+definitions now copy and invoke the script at `/opt/install-miniforge.sh` to avoid
+temporary filesystem mounts masking staged files. Other copied build inputs
+already use `/opt`. Downloads and source trees created and consumed within
+`%post` still use `/tmp`. The corrected definitions await local build verification;
+no host configuration changes are required for this workaround.
+
 The Python equivalent constructs this command without executing it:
 
 ```python

@@ -306,3 +306,9 @@ Updated 2026-12-08 during RDKit and scientific database simplification (includin
   scientific generation behavior changes. Preserve historical SQLite evidence.
 - Geometry listings are concise by default; `--verbose` includes provenance and
   `--xyz` includes coordinates. `get` remains complete molecular JSON for pipes.
+
+Updated 2026-12-08 during the Apptainer staging fix:
+
+- Stage container build inputs outside temporary mount paths (use `/opt` for
+  copied installer scripts). Keep WSL build workarounds documented locally; do
+  not change host configuration or launch sudo builds without explicit direction.

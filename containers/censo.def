@@ -3,7 +3,7 @@ From: ubuntu:24.04
 
 # UNVERIFIED until built and scientifically smoke-tested on the target host.
 %files
-    containers/install-miniforge.sh /tmp/install-miniforge.sh
+    containers/install-miniforge.sh /opt/install-miniforge.sh
     .container-build/orca/ /opt/orca/
 
 %post
@@ -11,7 +11,7 @@ From: ubuntu:24.04
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends ca-certificates curl bzip2
-    /bin/sh /tmp/install-miniforge.sh
+    /bin/sh /opt/install-miniforge.sh
     /opt/conda/bin/conda create -y -p /opt/engine -c conda-forge python=3.12 pip xtb=6.7.1
     /opt/engine/bin/pip install censo==3.0.8
     /opt/conda/bin/conda clean -afy
