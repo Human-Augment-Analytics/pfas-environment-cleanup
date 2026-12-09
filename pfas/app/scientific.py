@@ -13,8 +13,40 @@ def migrate(*, workspace: Path | None) -> dict[str, str | int]:
     return migration.migrate(workspace=storage.workspace_path(workspace=workspace))
 
 
-def report_progress(summary: dict[str, object]) -> None:
-    print(json.dumps(summary), file=sys.stderr, flush=True)
+PROGRESS_INTERVAL_SECONDS = 5.0
+INTERACTIVE_PROGRESS_INTERVAL_SECONDS = 0.1
+
+
+class BatchProgress:
+    def __init__(self) -> None:
+        self.last_update = -PROGRESS_INTERVAL_SECONDS
+        self.finished = False
+
+    def __call__(self, summary: dict[str, object]) -> None:
+        elapsed = float(str(summary["elapsed_seconds"]))
+        completed = int(str(summary["completed"])) + int(str(summary["cache_hits"]))
+        total = summary["unique_molecules"]
+        final = completed == total
+        interactive = sys.stderr.isatty()
+        interval = (
+            INTERACTIVE_PROGRESS_INTERVAL_SECONDS
+            if interactive
+            else PROGRESS_INTERVAL_SECONDS
+        )
+        if self.finished or (not final and elapsed - self.last_update < interval):
+            return
+        line = (
+            f"RDKit: {completed}/{total} | Successful: {summary['successful_geometries']}"
+            f" | Cached: {summary['cache_hits']} | Failed: {summary['failed']} | {elapsed:.1f}s"
+        )
+        print(
+            ("\r" if interactive else "") + line,
+            end="" if interactive and not final else "\n",
+            file=sys.stderr,
+            flush=True,
+        )
+        self.last_update = elapsed
+        self.finished = final
 
 
 def rdkit(
@@ -52,7 +84,7 @@ def rdkit(
             workers=1 if workers is None else workers,
             seed=rdkit_geometry.DEFAULT_SEED if seed is None else seed,
             force=force,
-            progress=report_progress,
+            progress=BatchProgress(),
         )
     if not value or workers is not None:
         raise ValueError("Supply a candidate/SMILES, or --all with optional --workers")

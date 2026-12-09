@@ -1,5 +1,6 @@
 """Resumable geometry preparation: independent process workers, one SQLite writer."""
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
@@ -24,6 +25,7 @@ def _persist(
     if "error" in result:
         return {"error": result["error"]}
     data = result["data"]
+    arguments = arguments | {"request": arguments.copy()} | result.get("provenance", {})
     charge, spin = (
         cast(int | None, arguments["charge"]),
         cast(int | None, arguments["multiplicity"]),
@@ -66,11 +68,39 @@ def _save_geometry(
             db=db,
             molecule_id=molecule_id,
             xyz=data["xyz"],
-            created_by="rdkit",
+            created_by=str(arguments["program"]),
             program_version=str(arguments["version"]),
             parameters=parameters,
         )
         return scientific.geometry_record(db=db, geometry_id=identifier)
+
+
+def _cached_geometry(
+    *, db: sqlite3.Connection, arguments: dict[str, object]
+) -> sqlite3.Row | None:
+    # Source edits to retry/reporting logic do not change the original protocol.
+    expected = {
+        key: value for key, value in arguments.items() if key != "implementation"
+    }
+    rows = db.execute(
+        """SELECT g.* FROM geometries g JOIN molecules m ON m.id=g.molecule_id
+        WHERE m.smiles=? AND g.secondary_molecule_id IS NULL
+        AND g.created_by IN ('rdkit','openbabel') ORDER BY g.rowid DESC""",
+        (arguments["smiles"],),
+    )
+    for row in rows:
+        stored = json.loads(row["parameters_json"])
+        if "override_error" in stored:
+            continue
+        request = stored.get("request", stored)
+        comparable = {
+            key: value
+            for key, value in request.items()
+            if key not in ("implementation", "input_hash")
+        }
+        if comparable == expected:
+            return row
+    return None
 
 
 def generate(
@@ -100,9 +130,7 @@ def generate(
             multiplicity=multiplicity,
             implementation=scientific.implementation_identity(),
         )
-        cached = (
-            None if force else scientific.cached_geometry(db=db, arguments=arguments)
-        )
+        cached = None if force else _cached_geometry(db=db, arguments=arguments)
         if cached:
             result = scientific.geometry_record(db=db, geometry_id=cached["id"])
             return result | ({"candidate_id": candidate_id} if candidate_id else {})
@@ -210,11 +238,7 @@ def _submit_embeddings(
             implementation=implementation,
         )
         with storage.connect(workspace=workspace) as db:
-            cached = (
-                None
-                if force
-                else scientific.cached_geometry(db=db, arguments=arguments)
-            )
+            cached = None if force else _cached_geometry(db=db, arguments=arguments)
             if cached:
                 _increment(summary, "cache_hits")
                 _count_outcome(
@@ -277,10 +301,10 @@ def status(*, workspace: Path) -> dict[str, int]:
     with storage.connect(workspace=workspace) as db:
         total = db.execute("SELECT count(*) FROM candidates").fetchone()[0]
         generated = db.execute("""SELECT count(*) FROM candidates c WHERE EXISTS
-            (SELECT 1 FROM geometries g WHERE g.molecule_id=c.molecule_id AND g.created_by='rdkit'
+            (SELECT 1 FROM geometries g WHERE g.molecule_id=c.molecule_id AND g.created_by IN ('rdkit','openbabel')
              AND g.secondary_molecule_id IS NULL)""").fetchone()[0]
         resolved = db.execute("""SELECT count(*) FROM candidates c WHERE EXISTS
-            (SELECT 1 FROM geometries g WHERE g.molecule_id=c.molecule_id AND g.created_by='rdkit'
+            (SELECT 1 FROM geometries g WHERE g.molecule_id=c.molecule_id AND g.created_by IN ('rdkit','openbabel')
              AND g.secondary_molecule_id IS NULL AND json_extract(g.parameters_json,'$.charge') IS NOT NULL
              AND json_extract(g.parameters_json,'$.multiplicity') IS NOT NULL)""").fetchone()[
             0

@@ -280,3 +280,8 @@ Updated 2026-12-08 during RDKit and scientific database simplification (includin
 - The full 1,000-candidate run remains user-launched after implementation review.
   Other engines, docking, scientific energy workflows and dashboard redesign need
   separate requests.
+- RDKit batch progress belongs on stderr as a compact, throttled indicator; stdout
+  contains one final JSON summary. Keep failure details in that summary.
+- Preserve compatible successful embeddings across retry/reporting source changes.
+  Record the actual successful method/settings separately from the original request;
+  use bounded deterministic retries and validate optional Open Babel identities.
