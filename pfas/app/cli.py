@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from pfas.app import scientific as scientific_cli
 from pfas.core import candidates, geometries, legacy
 from pfas.core import workspace as storage
 
@@ -118,6 +119,21 @@ def geometry_parsers(groups: argparse._SubParsersAction) -> None:
         child = geometry.add_parser(name)
         child.add_argument("identifier")
         child.set_defaults(func=func)
+    query = geometry.add_parser(
+        "get", help="Latest prepared geometry; use --geometry-id for exact coordinates"
+    )
+    query.add_argument("candidate_id", nargs="?")
+    query.add_argument("--geometry-id")
+    query.add_argument("--method", default="rdkit", choices=("rdkit", "xtb"))
+    query.set_defaults(func=scientific_cli.get_geometry)
+    query = geometry.add_parser("list")
+    query.add_argument("candidate_id")
+    query.set_defaults(func=scientific_cli.list_geometries)
+    split = geometry.add_parser(
+        "split", help="Extract ordered component geometries from a complex"
+    )
+    split.add_argument("identifier")
+    split.set_defaults(func=scientific_cli.extract_fragments)
     ensemble = groups.add_parser("ensembles").add_subparsers(required=True)
     add = ensemble.add_parser("add")
     add.add_argument("geometry_ids", nargs="+")
@@ -174,6 +190,9 @@ def get_parser() -> argparse.ArgumentParser:
     )
     groups = parser.add_subparsers(required=True)
     geometry_parsers(groups)
+    scientific_cli.add_parsers(groups)
+    scientific_cli.xtb_parser(groups)
+    scientific_cli.combine_parser(groups)
     administration = groups.add_parser("catalog").add_subparsers(required=True)
     init = administration.add_parser(
         "init", help="Create a workspace with all 1,000 original candidates"
@@ -182,6 +201,7 @@ def get_parser() -> argparse.ArgumentParser:
         "--empty", action="store_true", help="Initialize without seed data"
     )
     init.set_defaults(func=initialize)
+    administration.add_parser("migrate").set_defaults(func=scientific_cli.migrate)
     source = administration.add_parser("import-candidates")
     source.add_argument("path", type=Path)
     source.add_argument("--revision")
@@ -192,7 +212,9 @@ def get_parser() -> argparse.ArgumentParser:
     )
     migration.add_argument("database", type=Path)
     migration.set_defaults(func=legacy_report)
-    queries = groups.add_parser("candidates").add_subparsers(required=True)
+    queries = groups.add_parser("candidates", aliases=["molecules"]).add_subparsers(
+        required=True
+    )
     queries.add_parser("list").set_defaults(func=list_candidates)
     for name in (
         "show",
@@ -231,7 +253,12 @@ def main_from_argv(*, argv: Sequence[str] | None = None) -> int:
             sys.stdout.buffer.write(result)
         else:
             print(json.dumps(result, indent=2, allow_nan=False))
-        return 0
+        return (
+            1
+            if isinstance(result, dict)
+            and (result.get("error") or result.get("failed"))
+            else 0
+        )
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"pfas: {error}", file=sys.stderr)
         return 1

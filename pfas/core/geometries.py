@@ -1,5 +1,6 @@
 """Ordered geometry evidence and conformer ensembles, without electronic state."""
 
+import hashlib
 import math
 import sqlite3
 import uuid
@@ -26,6 +27,11 @@ def show(*, workspace: Path, identifier: str) -> dict[str, candidates.JSON]:
 
 def export(*, workspace: Path, identifier: str) -> bytes:
     record = show(workspace=workspace, identifier=identifier)
+    if record.get("xyz") is not None:
+        content = str(record["xyz"]).encode()
+        if hashlib.sha256(content).hexdigest() != record["xyz_hash"]:
+            raise ValueError("Corrupt inline geometry")
+        return content
     sha = str(record["xyz_sha256"])
     path = storage.artifact_path(workspace=workspace, sha=sha)
     if storage.hash_file(path=path) != sha:
@@ -93,9 +99,25 @@ def add(
     periodicity = [False, False, False] if periodicity is None else periodicity
     validate_cell(cell=cell, periodicity=periodicity)
     with storage.connect(workspace=workspace, write=True) as db:
-        sha = storage.put_artifact(db=db, workspace=workspace, source=xyz)
-        archived = storage.artifact_path(workspace=workspace, sha=sha)
-        frames = coordinates.ensemble(archived.read_text())
+        inline = (
+            db.execute("PRAGMA user_version").fetchone()[0]
+            == storage.INLINE_SCHEMA_VERSION
+        )
+        if inline and molecule_id is None:
+            if candidate_id is None:
+                raise ValueError(
+                    "New manual geometries require --molecule or --candidate identity"
+                )
+            molecule_id = int(
+                str(candidates.candidate(db=db, identifier=candidate_id)["molecule_id"])
+            )
+        content = xyz.read_bytes().decode("utf-8")
+        sha = (
+            None
+            if inline
+            else storage.put_artifact(db=db, workspace=workspace, source=xyz)
+        )
+        frames = coordinates.ensemble(content)
         if len(frames) != 1:
             raise ValueError(
                 "Import individual geometries separately, then create an ordered ensemble"
@@ -112,9 +134,11 @@ def add(
             )
         # Preserve original XYZ bytes; coordinates and electronic state stay distinct.
         identifier = uuid.uuid4().hex
+        inline_columns = ",xyz,xyz_hash,parameters_json" if inline else ""
+        inline_values = ",?,?,?" if inline else ""
         db.execute(
-            """INSERT INTO geometries(id,molecule_id,candidate_id,system_label,xyz_sha256,original_filename,parent_geometry_id,cell_json,periodicity_json,provenance_json,created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            f"""INSERT INTO geometries(id,molecule_id,candidate_id,system_label,xyz_sha256,original_filename,parent_geometry_id,cell_json,periodicity_json,provenance_json,created_at{inline_columns})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{inline_values})""",
             (
                 identifier,
                 molecule_id,
@@ -127,6 +151,15 @@ def add(
                 candidates.encode(value=periodicity),
                 candidates.encode(value=provenance),
                 datetime.now(UTC).isoformat(),
+            )
+            + (
+                (
+                    content,
+                    hashlib.sha256(content.encode()).hexdigest(),
+                    candidates.encode(value=provenance),
+                )
+                if inline
+                else ()
             ),
         )
         return _geometry(db=db, identifier=identifier)

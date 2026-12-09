@@ -81,8 +81,16 @@ def _import_row(*, db: sqlite3.Connection, row: dict[str, str], source_id: str) 
         "INSERT OR IGNORE INTO molecules(pubchem_cid, smiles) VALUES (?, ?)",
         (cid, smiles),
     )
+    inline_schema = (
+        db.execute("PRAGMA user_version").fetchone()[0] == storage.INLINE_SCHEMA_VERSION
+    )
+    molecule_query = (
+        "SELECT id FROM molecules WHERE smiles=?"
+        if inline_schema
+        else "SELECT id FROM molecules WHERE pubchem_cid=? AND smiles=?"
+    )
     molecule_id = db.execute(
-        "SELECT id FROM molecules WHERE pubchem_cid=? AND smiles=?", (cid, smiles)
+        molecule_query, (smiles,) if inline_schema else (cid, smiles)
     ).fetchone()[0]
     features = {key: value for key, value in row.items() if key not in REQUIRED_COLUMNS}
     db.execute(
@@ -124,8 +132,9 @@ def inventory(*, workspace: Path, identifier: str) -> dict[str, JSON]:
         origin = candidate(db=db, identifier=identifier)
         geometries = records(
             db=db,
-            sql="SELECT * FROM geometries WHERE candidate_id=? ORDER BY created_at, id",
-            args=(identifier,),
+            sql="""SELECT * FROM geometries WHERE candidate_id=? OR molecule_id=
+                (SELECT molecule_id FROM candidates WHERE id=?) ORDER BY created_at, id""",
+            args=(identifier, identifier),
         )
         ensembles = records(
             db=db,
@@ -155,6 +164,25 @@ def inventory(*, workspace: Path, identifier: str) -> dict[str, JSON]:
             "results": list(results),
             "artifacts": list(_artifacts(db=db, identifier=identifier)),
         }
+        if (
+            db.execute("PRAGMA user_version").fetchone()[0]
+            == storage.INLINE_SCHEMA_VERSION
+        ):
+            result["jobs"] = list(
+                records(
+                    db=db,
+                    sql="""SELECT * FROM jobs WHERE molecule_id=
+                (SELECT molecule_id FROM candidates WHERE id=?) ORDER BY id""",
+                    args=(identifier,),
+                )
+            )
+            molecule = db.execute(
+                "SELECT charge,multiplicity FROM molecules WHERE id=?",
+                (origin["molecule_id"],),
+            ).fetchone()
+            result.update(
+                charge=molecule["charge"], multiplicity=molecule["multiplicity"]
+            )
         return result
 
 

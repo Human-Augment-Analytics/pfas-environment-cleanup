@@ -253,3 +253,30 @@ Updated 2026-12-08 during scientific catalog integration:
 - Advance through tested vertical slices. Mark schema-only entities and deferred
   integrations explicitly; never report absent scientific history as a negative
   scientific finding or command construction as scientific runtime validation.
+
+Updated 2026-12-08 during RDKit and scientific database simplification (including addendum):
+
+- Center scientific data on molecules, immutable inline XYZ geometries, and jobs in
+  the existing catalog. Preserve original cluster IDs, source rows and historical
+  evidence through explicit backed-up migrations; never alter the task database.
+- Routine RDKit embedding, xTB pre-optimization, combination and extraction create
+  geometry records with basic settings/version/source identity and parent lineage.
+  They do not create comprehensive jobs or persistent failed preparation records.
+  Reserve jobs for consequential scientific properties/comparisons and retain
+  specific source calculation references when derived energies are implemented.
+- Support isolated molecules or exactly two components using secondary molecule,
+  zero-based fragment boundary and two parent IDs; do not add a component registry.
+  Never deduplicate identical XYZ in a way that discards distinct provenance.
+- Reuse exterior placement: align x-y centers and separate z extents by 2.5 Å by
+  default, then apply the existing severe-overlap safeguard. Preserve atom order.
+- Derive formal charge from SMILES, sum component charges, and use singlet only
+  when appropriate. Leave radicals/ambiguous spin unresolved. Overrides affect
+  geometry parameters/calculation arguments and never molecular defaults.
+- Batch workers embed with one RDKit thread; the parent alone writes SQLite and
+  commits results incrementally. Repeating requests reuses compatible geometry
+  records; failures remain useful diagnostics and structured batch-summary entries.
+- Scientific pipes carry validated molecular JSON. Check identities/exact XYZ,
+  preserve complex boundaries and lineage, and require parsed xTB convergence.
+- The full 1,000-candidate run remains user-launched after implementation review.
+  Other engines, docking, scientific energy workflows and dashboard redesign need
+  separate requests.

@@ -1,0 +1,358 @@
+"""Explicit local GFN2-xTB execution and scientific evidence registration."""
+
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+from collections import Counter
+from pathlib import Path
+from typing import cast
+
+from rdkit import Chem
+
+from dashboard.core.chemistry import interaction
+from dashboard.core.chemistry.engine_adapters import base, output, xtb
+from dashboard.core.chemistry.engine_models import Operation
+from engine_cli import core as execution
+from engines.core import command_builders
+from pfas.core import complexes, coordinates, scientific
+from pfas.core import workspace as storage
+
+STDOUT_FILE = "stdout.log"
+STDERR_FILE = "stderr.log"
+RUN_DIRECTORY = "runs"
+DEFAULT_TIMEOUT = scientific.DEFAULT_XTB_TIMEOUT
+
+
+def validate_input(*, data: dict[str, object]) -> scientific.MolecularData:
+    smiles, xyz = data.get("smiles"), data.get("xyz")
+    charge, spin = data.get("charge"), data.get("multiplicity")
+    if not isinstance(smiles, str) or not isinstance(xyz, str):
+        raise ValueError("Molecular JSON requires smiles and xyz strings")  # noqa: TRY004 - invalid wire data
+    if type(charge) is not int or type(spin) is not int:
+        raise ValueError("Resolved integer charge and multiplicity required for xTB")
+    frames = coordinates.ensemble(xyz)
+    if len(frames) != 1:
+        raise ValueError("xTB requires one geometry")
+    coordinates.validate_spin(frames[0], charge, spin)
+    molecular: scientific.MolecularData = {
+        "smiles": smiles,
+        "xyz": xyz,
+        "charge": charge,
+        "multiplicity": spin,
+    }
+    secondary = data.get("secondary_smiles")
+    if secondary is not None:
+        boundary = data.get("fragment_boundary")
+        if not isinstance(secondary, str) or type(boundary) is not int:
+            raise ValueError(
+                "Complex input requires secondary SMILES and an integer fragment boundary"
+            )
+        primary, guest = complexes.fragments(xyz=xyz, boundary=boundary)
+        interaction.validate_fragment_spacing(primary, guest)
+        _validate_composition(smiles, primary.elements)
+        _validate_composition(secondary, guest.elements)
+        molecular.update(secondary_smiles=secondary, fragment_boundary=boundary)
+    else:
+        if (
+            data.get("fragment_boundary") is not None
+            or data.get("secondary_molecule_id") is not None
+        ):
+            raise ValueError("Complex metadata requires secondary SMILES")
+        _validate_composition(smiles, frames[0].elements)
+    return molecular
+
+
+def _validate_composition(smiles: str, elements: tuple[str, ...]) -> None:
+    molecule = Chem.MolFromSmiles(smiles)
+    if molecule is None:
+        raise ValueError("Invalid molecular SMILES")
+    expected = Counter(atom.GetSymbol() for atom in Chem.AddHs(molecule).GetAtoms())
+    if Counter(elements) != expected:
+        raise ValueError("XYZ component element counts disagree with SMILES")
+
+
+def register_input(
+    *, workspace: Path, data: dict[str, object]
+) -> tuple[int, str, scientific.MolecularData]:
+    molecular = validate_input(data=data)
+    with storage.connect(workspace=workspace, write=True) as db:
+        molecule_id, _, _ = scientific.resolve(db=db, value=molecular["smiles"])
+        secondary_id = None
+        if "secondary_smiles" in molecular:
+            secondary_id, _, _ = scientific.resolve(
+                db=db, value=molecular["secondary_smiles"]
+            )
+        _validate_identifiers(
+            db=db, data=data, molecule_id=molecule_id, secondary_id=secondary_id
+        )
+        if "geometry_id" in data:
+            geometry_id = str(data["geometry_id"])
+            stored = scientific.geometry_record(db=db, geometry_id=geometry_id)
+            for key in (
+                "molecule_id",
+                "secondary_molecule_id",
+                "fragment_boundary",
+                "xyz",
+            ):
+                expected = (
+                    molecule_id
+                    if key == "molecule_id"
+                    else secondary_id
+                    if key == "secondary_molecule_id"
+                    else data.get(key)
+                )
+                if stored.get(key) != expected:
+                    raise ValueError(f"Supplied geometry ID disagrees with {key}")
+        else:
+            geometry_id = scientific.insert_geometry(
+                db=db,
+                molecule_id=molecule_id,
+                secondary_molecule_id=secondary_id,
+                fragment_boundary=molecular.get("fragment_boundary"),
+                xyz=molecular["xyz"],
+                parameters={
+                    "charge": molecular["charge"],
+                    "multiplicity": molecular["multiplicity"],
+                },
+            )
+    return molecule_id, geometry_id, molecular
+
+
+def _validate_identifiers(
+    *,
+    db: sqlite3.Connection,
+    data: dict[str, object],
+    molecule_id: int,
+    secondary_id: int | None,
+) -> None:
+    for key, expected in (
+        ("molecule_id", molecule_id),
+        ("secondary_molecule_id", secondary_id),
+    ):
+        if key in data and (type(data[key]) is not int or data[key] != expected):
+            raise ValueError(f"Supplied {key} disagrees with SMILES")
+    if "candidate_id" in data:
+        row = db.execute(
+            "SELECT molecule_id FROM candidates WHERE id=?",
+            (str(data["candidate_id"]),),
+        ).fetchone()
+        if row is None or row[0] != molecule_id:
+            raise ValueError("Supplied candidate ID disagrees with SMILES")
+
+
+def optimize(
+    *,
+    workspace: Path,
+    data: dict[str, object],
+    cpus: int = 1,
+    executable: str = "xtb",
+    runtime: str = "native",
+    image: Path | None = None,
+    container_executable: str = "apptainer",
+    force: bool = False,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> dict[str, object]:
+    """Pre-optimize in a unique working directory; store only an accepted geometry."""
+    scientific.require_current(workspace=workspace)
+    if runtime not in ("native", "apptainer") or (runtime == "apptainer") != (
+        image is not None
+    ):
+        raise ValueError(
+            "Apptainer runtime requires --image; native runtime excludes it"
+        )
+    if timeout < 1:
+        raise ValueError("timeout must be positive")
+    molecule_id, input_id, molecular = register_input(workspace=workspace, data=data)
+    builder = command_builders.XTBCommandBuilder(
+        input_file=Path(base.SOURCE_FILE),
+        input_name=base.SOURCE_FILE,
+        charge=cast(int, molecular["charge"]),
+        multiplicity=cast(int, molecular["multiplicity"]),
+        cpus=cpus,
+        optimize=True,
+        executable=executable,
+    )
+    container = (
+        execution.ApptainerArgs(image=image.resolve(), executable=container_executable)
+        if image
+        else None
+    )
+    arguments = _optimization_arguments(
+        builder=builder, molecular=molecular, container=container
+    )
+    arguments["parent_geometry_id"] = input_id
+    with storage.connect(workspace=workspace) as db:
+        parent = scientific.geometry_record(db=db, geometry_id=input_id)
+        if "component_states" in parent:
+            arguments["component_states"] = parent["component_states"]
+        cached = (
+            None
+            if force or arguments["version"] is None
+            else scientific.cached_geometry(db=db, arguments=arguments)
+        )
+        if cached:
+            return scientific.geometry_record(db=db, geometry_id=cached["id"])
+    return _run_optimization(
+        workspace=workspace,
+        builder=builder,
+        container=container,
+        molecular=molecular,
+        molecule_id=molecule_id,
+        input_id=input_id,
+        arguments=arguments,
+        timeout=timeout,
+    )
+
+
+def _effective_environment(
+    builder: command_builders.XTBCommandBuilder,
+) -> dict[str, str]:
+    names = ("PATH", "LD_LIBRARY_PATH", "XTBPATH", "XTBHOME", "OMP_STACKSIZE")
+    return {
+        name: os.environ[name] for name in names if name in os.environ
+    } | builder.get_environment()
+
+
+def _optimization_arguments(
+    *,
+    builder: command_builders.XTBCommandBuilder,
+    molecular: scientific.MolecularData,
+    container: execution.ApptainerArgs | None,
+) -> dict[str, object]:
+    version = execution.get_version(builder=builder, apptainer=container)
+    resolved = shutil.which(builder.executable) if container is None else None
+    arguments: dict[str, object] = {
+        "program": "xtb",
+        "version": version,
+        "operation": "preoptimization",
+        "smiles": molecular["smiles"],
+        "xyz_hash": scientific.digest(molecular["xyz"]),
+        "charge": molecular["charge"],
+        "multiplicity": molecular["multiplicity"],
+        "native_argv": builder.get_command(),
+        "environment": _effective_environment(builder),
+        "runtime": "apptainer" if container else "native",
+        "image_hash": storage.hash_file(path=container.image) if container else None,
+        "executable_hash": storage.hash_file(path=Path(resolved)) if resolved else None,
+        "implementation": scientific.implementation_identity(),
+    }
+    return arguments
+
+
+def _run_optimization(
+    *,
+    workspace: Path,
+    builder: command_builders.XTBCommandBuilder,
+    container: execution.ApptainerArgs | None,
+    molecular: scientific.MolecularData,
+    molecule_id: int,
+    input_id: str,
+    arguments: dict[str, object],
+    timeout: int,
+) -> dict[str, object]:
+    root = workspace / RUN_DIRECTORY
+    root.mkdir(exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="xtb-", dir=root)).resolve()
+    (directory / builder.input_name).write_text(molecular["xyz"])
+    command = execution.build_command(
+        argv=builder.get_command(),
+        workdir=directory,
+        env=builder.get_environment(),
+        apptainer=container,
+    )
+    return _execute(
+        workspace=workspace,
+        directory=directory,
+        command=command,
+        molecule_id=molecule_id,
+        input_id=input_id,
+        arguments=arguments,
+        timeout=timeout,
+    )
+
+
+def _execute(
+    *,
+    workspace: Path,
+    directory: Path,
+    command: list[str],
+    molecule_id: int,
+    input_id: str,
+    arguments: dict[str, object],
+    timeout: int,
+) -> dict[str, object]:
+    try:
+        with (
+            (directory / STDOUT_FILE).open("w") as stdout,
+            (directory / STDERR_FILE).open("w") as stderr,
+        ):
+            process = subprocess.run(
+                command, stdout=stdout, stderr=stderr, timeout=timeout, check=False
+            )
+        parsed = xtb.parse(
+            Operation.OPTIMIZATION,
+            output.CalculationArtifacts(
+                directory,
+                (directory / STDOUT_FILE).read_text(),
+                (directory / STDERR_FILE).read_text(),
+            ),
+        )
+        if process.returncode or not parsed["accepted"]:
+            return {
+                "error": parsed["reason"] or "xTB returned a nonzero exit status",
+                "working_directory": str(directory),
+            }
+        return _save_preoptimization(
+            workspace=workspace,
+            directory=directory,
+            input_id=input_id,
+            molecule_id=molecule_id,
+            arguments=arguments,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {
+            "error": f"{type(error).__name__}: {error}",
+            "working_directory": str(directory),
+        }
+
+
+def _save_preoptimization(
+    *,
+    workspace: Path,
+    directory: Path,
+    input_id: str,
+    molecule_id: int,
+    arguments: dict[str, object],
+) -> dict[str, object]:
+    xyz = (directory / xtb.OPTIMIZED_FILE).read_bytes().decode()
+    frames = coordinates.ensemble(xyz)
+    if len(frames) != 1:
+        raise ValueError("xTB optimization must return one geometry")
+    with storage.connect(workspace=workspace, write=True) as db:
+        parent = scientific.geometry_record(db=db, geometry_id=input_id)
+        if frames[0].elements != coordinates.ensemble(str(parent["xyz"]))[0].elements:
+            raise ValueError("Optimization changed ordered atoms")
+        boundary = cast(int | None, parent.get("fragment_boundary"))
+        if boundary is not None:
+            primary, secondary = complexes.fragments(xyz=xyz, boundary=boundary)
+            interaction.validate_fragment_spacing(primary, secondary)
+        parameters = arguments | {
+            "input_hash": scientific.computation_hash(arguments),
+            "method": "GFN2-xTB",
+            "converged": True,
+            "working_directory": str(directory),
+        }
+        identifier = scientific.insert_geometry(
+            db=db,
+            molecule_id=molecule_id,
+            xyz=xyz,
+            created_by="xtb",
+            program_version=cast(str | None, arguments["version"]),
+            parameters=parameters,
+            parent_geometry_id=input_id,
+            secondary_molecule_id=cast(int | None, parent.get("secondary_molecule_id")),
+            fragment_boundary=boundary,
+        )
+        return scientific.geometry_record(db=db, geometry_id=identifier)

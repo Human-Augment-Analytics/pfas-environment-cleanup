@@ -13,6 +13,7 @@ WORKSPACE_ENV = "PFAS_WORKSPACE"
 DATABASE_FILE = "catalog.sqlite"
 ARTIFACT_DIRECTORY = "artifacts"
 SCHEMA_VERSION = 2
+INLINE_SCHEMA_VERSION = 4
 COPY_BLOCK_BYTES = 1024 * 1024
 
 
@@ -91,7 +92,10 @@ def connect(*, workspace: Path, write: bool = False) -> Iterator[sqlite3.Connect
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     try:
-        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+        if db.execute("PRAGMA user_version").fetchone()[0] not in (
+            SCHEMA_VERSION,
+            INLINE_SCHEMA_VERSION,
+        ):
             raise ValueError("Unsupported scientific catalog schema version")
         with db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -156,6 +160,12 @@ def verify(*, workspace: Path) -> dict[str, str | int]:
             or db.execute("PRAGMA foreign_key_check").fetchall()
         ):
             raise ValueError("Catalog database integrity failure")
+        if db.execute("PRAGMA user_version").fetchone()[0] == INLINE_SCHEMA_VERSION:
+            for geometry in db.execute(
+                "SELECT xyz,xyz_hash FROM geometries WHERE xyz IS NOT NULL"
+            ):
+                if hashlib.sha256(geometry[0].encode()).hexdigest() != geometry[1]:
+                    raise ValueError("Inline geometry integrity failure")
         records = db.execute("SELECT * FROM artifacts").fetchall()
         for record in records:
             path = artifact_path(workspace=workspace, sha=record["sha256"])

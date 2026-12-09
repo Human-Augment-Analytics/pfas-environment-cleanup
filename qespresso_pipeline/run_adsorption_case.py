@@ -8,14 +8,13 @@ import typing as tp
 from pathlib import Path
 
 import numpy as np
-from numpy.typing import NDArray
+from molecular_placement import MOLECULAR_STARTING_GAP, place_molecular_pair
 from pymatgen.core import Lattice, Molecule, Structure
 from pymatgen.io.ase import AseAtomsAdaptor
 from pymatgen.io.cif import CifWriter
 from smiles_to_qe import modify_qe_input, mol_to_cif_pymatgen, run_cif2cell, run_obabel
 
 RY_TO_EV = 13.605693009
-MOLECULAR_STARTING_GAP = 2.5
 MOLECULAR_CELL_PADDING = 12.0
 
 
@@ -191,22 +190,6 @@ def prepare_from_cif(input_cif: Path, outbase: Path, settings: dict):
     )
 
     return cif_path, in_path
-
-
-def place_molecular_pair(
-    host: NDArray[np.float64],
-    guest: NDArray[np.float64],
-    gap: float = MOLECULAR_STARTING_GAP,
-) -> NDArray[np.float64]:
-    """Return host then guest in the original QE starting-pose convention."""
-    guest_center = guest.mean(axis=0)
-    host_center = host.mean(axis=0)
-    z_shift = host[:, 2].max() - guest[:, 2].min() + gap
-
-    shifted_guest = guest - guest_center
-    shifted_guest[:, :2] += host_center[:2]
-    shifted_guest[:, 2] += guest_center[2] + z_shift
-    return np.vstack([host, shifted_guest])
 
 
 def build_molecular_complex_cif(
