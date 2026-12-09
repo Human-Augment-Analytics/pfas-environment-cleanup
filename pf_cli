@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# PYTHON_ARGCOMPLETE_OK
 """Run the PFAS CLI from an activated project Python environment."""
 
 from pfas.app.cli import main_from_argv

@@ -7,6 +7,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import argcomplete
+
+from pfas.app import completion
 from pfas.app import containers as containers_cli
 from pfas.app import scientific as scientific_cli
 from pfas.core import candidates, geometries, legacy
@@ -107,28 +110,30 @@ def show_ensemble(
 def geometry_parsers(groups: argparse._SubParsersAction) -> None:
     geometry = groups.add_parser("geometries").add_subparsers(required=True)
     add = geometry.add_parser("add")
-    add.add_argument("--candidate", dest="candidate_id")
+    add.add_argument(
+        "--candidate", dest="candidate_id"
+    ).completer = completion.candidate_ids
     add.add_argument("--molecule", dest="molecule_id", type=int)
     add.add_argument("--xyz", type=Path, required=True)
     add.add_argument("--system", required=True)
     add.add_argument("--provenance", type=Path, required=True)
-    add.add_argument("--parent")
+    add.add_argument("--parent").completer = completion.geometry_ids
     add.add_argument("--cell", type=Path, help="JSON lattice vectors in angstrom")
     add.add_argument("--periodicity", default="[false,false,false]")
     add.set_defaults(func=add_geometry)
     for name, func in (("show", show_geometry), ("export", export_geometry)):
         child = geometry.add_parser(name)
-        child.add_argument("identifier")
+        child.add_argument("identifier").completer = completion.geometry_ids
         child.set_defaults(func=func)
     query = geometry.add_parser(
         "get", help="Latest prepared geometry; use --geometry-id for exact coordinates"
     )
-    query.add_argument("candidate_id", nargs="?")
-    query.add_argument("--geometry-id")
+    query.add_argument("candidate_id", nargs="?").completer = completion.candidate_ids
+    query.add_argument("--geometry-id").completer = completion.geometry_ids
     query.add_argument("--method", default="rdkit", choices=("rdkit", "xtb"))
     query.set_defaults(func=scientific_cli.get_geometry)
     query = geometry.add_parser("list")
-    query.add_argument("candidate_id")
+    query.add_argument("candidate_id").completer = completion.candidate_ids
     query.add_argument(
         "--verbose", action="store_true", help="Include complete provenance"
     )
@@ -137,25 +142,25 @@ def geometry_parsers(groups: argparse._SubParsersAction) -> None:
     split = geometry.add_parser(
         "split", help="Extract ordered component geometries from a complex"
     )
-    split.add_argument("identifier")
+    split.add_argument("identifier").completer = completion.geometry_ids
     scientific_cli.add_execution_options(split)
     split.set_defaults(func=scientific_cli.extract_fragments)
     ranking = geometry.add_parser(
         "rank", help="Rank validated optimized complexes by relative electronic energy"
     )
-    ranking.add_argument("identifiers", nargs="*")
+    ranking.add_argument("identifiers", nargs="*").completer = completion.geometry_ids
     ranking.set_defaults(func=scientific_cli.rank_poses)
     check = geometry.add_parser(
         "validate", help="Heuristic noncovalent pose validation"
     )
-    check.add_argument("identifier")
+    check.add_argument("identifier").completer = completion.geometry_ids
     check.add_argument("--dissociation-cutoff", type=float, default=4.0)
     check.add_argument("--close-contact-scale", type=float, default=0.78)
     check.add_argument("--connectivity-scale", type=float, default=1.15)
     check.set_defaults(func=scientific_cli.validate_geometry)
     ensemble = groups.add_parser("ensembles").add_subparsers(required=True)
     add = ensemble.add_parser("add")
-    add.add_argument("geometry_ids", nargs="+")
+    add.add_argument("geometry_ids", nargs="+").completer = completion.geometry_ids
     add.add_argument("--provenance", type=Path, required=True)
     add.set_defaults(func=add_ensemble)
     show = ensemble.add_parser("show")
@@ -242,7 +247,9 @@ def get_parser() -> argparse.ArgumentParser:
         ("protonate", scientific_cli.protonate_molecule),
     ):
         child = queries.add_parser(name)
-        child.add_argument("identifier", help="Candidate ID or molecule:ID")
+        child.add_argument(
+            "identifier", help="Candidate ID or molecule:ID"
+        ).completer = completion.molecular_selectors  # ty: ignore[unresolved-attribute]
         child.add_argument("--ph", type=float, default=7.0)
         if name == "protonate":
             scientific_cli.add_execution_options(child)
@@ -256,7 +263,9 @@ def get_parser() -> argparse.ArgumentParser:
         "history",
     ):
         query = queries.add_parser(name)
-        query.add_argument("candidate_ids", nargs="*")
+        query.add_argument(
+            "candidate_ids", nargs="*"
+        ).completer = completion.candidate_ids  # ty: ignore[unresolved-attribute]
         query.add_argument(
             "--ids-from",
             metavar="FILE",
@@ -275,6 +284,7 @@ def get_parser() -> argparse.ArgumentParser:
 
 def main_from_argv(*, argv: Sequence[str] | None = None) -> int:
     parser = get_parser()
+    argcomplete.autocomplete(parser)
     options = vars(parser.parse_args(argv))
     func = options.pop("func")
     json_output = options.pop("json")

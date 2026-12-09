@@ -6,6 +6,7 @@ import shlex
 import sys
 from dataclasses import asdict
 
+from pfas.app import completion
 from pfas.core import containers
 
 
@@ -21,7 +22,9 @@ def add_parsers(groups: argparse._SubParsersAction) -> None:
     build_parser = commands.add_parser(
         "build", help="Build explicitly; never install software"
     )
-    build_parser.add_argument("engine", nargs="?")
+    build_parser.add_argument(
+        "engine", nargs="?"
+    ).completer = completion.container_names
     build_parser.add_argument(
         "--outdated",
         action="store_true",

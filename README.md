@@ -746,3 +746,40 @@ unchanged. This compatibility interface remains until those consumers can use
 builder instances while preserving those capabilities.
 
 For backend-only use, reviewed CLI jobs, Python interfaces and integration limits, see [CLI-first scientific computing](docs/cli-first-integration.md).
+
+### Bash completion for `pf_cli`
+
+From the repository root, install dependencies and register the executable in Bash:
+
+```bash
+uv sync --locked
+source .venv/bin/activate
+eval "$(register-python-argcomplete ./pf_cli)"
+./pf_cli <TAB>
+```
+
+The registration applies to the exact spelling `./pf_cli`. Run it in each new
+shell, or add the `eval` line to `~/.bashrc` after activating this project's
+virtual environment (or use `.venv/bin/register-python-argcomplete` from the
+repository root). Commands, subcommands, flags and argparse choices complete
+without a workspace. Candidate IDs, `molecule:ID` selectors and geometry IDs use
+the same read-only workspace selection as CLI queries: `--workspace` before the
+command, then `PFAS_WORKSPACE`, then the default workspace or shipped seed.
+Missing or uninitialized catalogs yield no catalog matches. Container names come
+from local definition filenames; completion never builds images or runs engines.
+Geometry and molecule queries return at most 200 matches; type a longer prefix
+when necessary. SMILES can still be entered directly.
+
+For an optional Bash alias, register its name against the executable:
+
+```bash
+alias pf='./pf_cli'
+eval "$(register-python-argcomplete --external-argcomplete-script ./pf_cli pf)"
+```
+
+Without activation, `uv run --locked register-python-argcomplete ./pf_cli` can
+produce the registration, but completion still needs the project Python on PATH
+because of the executable's shebang. Prefer activation for `./pf_cli`; completion
+of the outer `uv run ...` command is left to uv's own shell integration.
+See the [argcomplete documentation](https://kislyuk.github.io/argcomplete/)
+for other registration options.

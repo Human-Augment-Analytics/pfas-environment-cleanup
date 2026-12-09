@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
+from pfas.app import completion
 from pfas.core import migration, scientific
 from pfas.core import workspace as storage
 
@@ -179,7 +180,9 @@ def add_parsers(groups: argparse._SubParsersAction) -> None:
     parser = groups.add_parser(
         "rdkit", help="ETKDGv3 initial geometry; partial failures exit 1"
     )
-    parser.add_argument("value", nargs="?", help="cluster ID, SMILES, or status")
+    parser.add_argument(
+        "value", nargs="?", help="cluster ID, SMILES, or status"
+    ).completer = completion.molecular_selectors
     parser.add_argument("--all", dest="all_candidates", action="store_true")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--seed", type=int)
@@ -346,8 +349,8 @@ def combine_parser(groups: argparse._SubParsersAction) -> None:
     parser = groups.add_parser(
         "combine", help="Place two isolated geometries outside one another"
     )
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--guest", required=True)
+    parser.add_argument("--host", required=True).completer = completion.geometry_ids
+    parser.add_argument("--guest", required=True).completer = completion.geometry_ids
     parser.add_argument(
         "--gap", type=float, default=molecular_placement.MOLECULAR_STARTING_GAP
     )

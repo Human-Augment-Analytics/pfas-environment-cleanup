@@ -347,3 +347,10 @@ Updated 2026-12-08 during molecular-methodology integration:
 - Extend existing native builders/adapters for solvation and preserve gas defaults.
   Record adapted upstream commit/files and methodology changes; do not import CSV
   persistence, orchestration, subprocess wrappers or container/MPI changes.
+
+Updated 2026-12-08 during Bash completion integration:
+
+- Keep `pf_cli` standalone and retain argparse. Use argcomplete for shell
+  completion, with read-only catalog queries and filename-only container discovery.
+  Missing workspaces must yield no dynamic matches without initialization. Prefer
+  activated uv environments and minimal Bash registration over custom wrappers.
