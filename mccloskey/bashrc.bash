@@ -8,8 +8,9 @@ source "$REPO_ROOT/mccloskey/aliases.bash"
 
 alias pfas="$REPO_ROOT/pf_cli"
 
-if command -v register-python-argcomplete >/dev/null 2>&1; then
-    eval "$(register-python-argcomplete pfas)"
-fi
+eval "$(register-python-argcomplete \
+    --external-argcomplete-script "$REPO_ROOT/pf_cli" \
+    pfas)"
 
 git status
+
