@@ -312,3 +312,38 @@ Updated 2026-12-08 during the Apptainer staging fix:
 - Stage container build inputs outside temporary mount paths (use `/opt` for
   copied installer scripts). Keep WSL build workarounds documented locally; do
   not change host configuration or launch sudo builds without explicit direction.
+
+Updated 2026-12-08 during runtime configuration simplification:
+
+- Resolve default scientific Apptainer images from repository `containers/` using
+  the command builder's filenames; keep explicit image overrides caller-relative.
+  Missing-engine errors should show manual build commands, the WSL sudo fallback,
+  and container preparation instructions. Never provision software automatically.
+
+Updated 2026-12-08 during explicit container management:
+
+- Discover standalone containers from existing `.def` filenames, excluding legacy
+  `chemistry.def`. Keep container inventory/builds explicit CLI operations; never
+  rebuild automatically from scientific calculations. Hash only referenced local
+  build inputs and check image hashes in management commands. Treat images lacking
+  valid build metadata as unverified and require explicit rebuilding authorization.
+- Protect each build with a per-image lock and stage output before replacing the
+  existing image. Keep generated metadata, locks and images ignored by Git.
+
+Updated 2026-12-08 during molecular-methodology integration:
+
+- Keep docking, conformer generation, protonation and chemical pose validation
+  independently callable, with pure science separated from catalog/execution code.
+  Preserve host-first atom order and verify SMILES/XYZ correspondence by graph
+  mapping; composition counts alone are insufficient. Persist each pose/conformer
+  separately with effective scientific parameters and component lineage.
+- Protonation creates derived species; never rewrite candidate SMILES. The imported
+  conservative rules support approximate pH 7 only. Enforce the species check before
+  expensive work only for explicitly requested aqueous pH calculations.
+- Separate numerical convergence from chemical pose validity. Preserve rejected
+  artifacts without assigning reacted products the original species identity.
+  Rank only valid, comparable poses and distinguish relative electronic energies,
+  frozen interaction energies, relaxed adsorption energies and binding free energies.
+- Extend existing native builders/adapters for solvation and preserve gas defaults.
+  Record adapted upstream commit/files and methodology changes; do not import CSV
+  persistence, orchestration, subprocess wrappers or container/MPI changes.

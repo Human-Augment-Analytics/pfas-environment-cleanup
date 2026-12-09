@@ -28,6 +28,9 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
         multiplicity=calculation.multiplicity,
         cpus=calculation.cpus,
         optimize=calculation.operation == Operation.OPTIMIZATION,
+        solvation=calculation.solvation,
+        solvent=calculation.solvent,
+        opt_level=calculation.opt_level,
     )
     argv = builder.get_command()
     environment = builder.get_environment()

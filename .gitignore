@@ -26,3 +26,13 @@ web/snapshot
 # Local container images
 *.sif
 .container-build/
+
+# Local container build records, locks and temporary build directories
+containers/*.build.json
+containers/*.build.lock
+containers/.*-build-*/
+
+# Local container build provenance and advisory locks
+/containers/*.build.json
+/containers/*.build.lock
+/containers/.*-*/

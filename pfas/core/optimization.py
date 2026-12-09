@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import warnings
 from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
@@ -17,7 +18,14 @@ from dashboard.core.chemistry.engine_adapters import base, output, xtb
 from dashboard.core.chemistry.engine_models import Operation
 from engine_cli import core as execution
 from engines.core import command_builders
-from pfas.core import complexes, coordinates, scientific
+from pfas.core import (
+    complexes,
+    coordinates,
+    pose_geometry,
+    pose_validation,
+    protonation,
+    scientific,
+)
 from pfas.core import workspace as storage
 
 STDOUT_FILE = "stdout.log"
@@ -53,6 +61,12 @@ def validate_input(*, data: dict[str, object]) -> scientific.MolecularData:
             )
         primary, guest = complexes.fragments(xyz=xyz, boundary=boundary)
         interaction.validate_fragment_spacing(primary, guest)
+        symbols, points = pose_geometry.read(xyz)
+        distances, radii = pose_geometry.contact_distances(symbols, points, boundary)
+        if (distances < pose_geometry.INITIAL_CLASH_SCALE * radii).any():
+            raise ValueError(
+                "Initial steric clash; regenerate with combine --method docking to resolve clashes"
+            )
         _validate_composition(smiles, primary.elements)
         _validate_composition(secondary, guest.elements)
         molecular.update(secondary_smiles=secondary, fragment_boundary=boundary)
@@ -156,19 +170,26 @@ def optimize(
     force: bool = False,
     no_save: bool = False,
     timeout: int = DEFAULT_TIMEOUT,
+    solvation: str = "gas",
+    solvent: str | None = None,
+    opt_level: str | None = None,
+    ph: float | None = None,
+    validation: pose_geometry.ValidationConfig | None = None,
 ) -> dict[str, object]:
     """Pre-optimize in a unique working directory; store only an accepted geometry."""
+    validation = pose_geometry.ValidationConfig() if validation is None else validation
     policy = scientific.execution_policy(force=force, no_save=no_save)
-    if runtime not in ("native", "apptainer") or (runtime == "apptainer") != (
-        image is not None
-    ):
-        raise ValueError(
-            "Apptainer runtime requires --image; native runtime excludes it"
-        )
+    if runtime not in ("native", "apptainer"):
+        raise ValueError("runtime must be native or apptainer")
+    if runtime == "native" and image is not None:
+        raise ValueError("native runtime excludes --image")
     if timeout < 1:
         raise ValueError("timeout must be positive")
     # Validate input and runtime before registering data or creating run files.
     molecular = validate_input(data=data)
+    protonation.require_aqueous_species(
+        data=data, solvation=solvation, solvent=solvent, ph=ph
+    )
     builder = command_builders.XTBCommandBuilder(
         input_file=Path(base.SOURCE_FILE),
         input_name=base.SOURCE_FILE,
@@ -177,17 +198,38 @@ def optimize(
         cpus=cpus,
         optimize=True,
         executable=executable,
+        solvation=solvation,
+        solvent=solvent,
+        opt_level=opt_level,
     )
     container = (
-        execution.ApptainerArgs(image=image.resolve(), executable=container_executable)
-        if image
+        execution.ApptainerArgs(
+            image=execution.resolve_container_image(
+                builder=builder, engine_name="xTB", image=image
+            ),
+            executable=container_executable,
+        )
+        if runtime == "apptainer"
         else None
     )
     _require_available(builder=builder, container=container)
     if not policy.save:
         result = _run_development(
-            builder=builder, container=container, molecular=molecular, timeout=timeout
+            builder=builder,
+            container=container,
+            molecular=molecular,
+            timeout=timeout,
+            validation=validation,
         )
+        result["parameters"] = {
+            "native_argv": builder.get_command(),
+            "solvation": solvation,
+            "solvent": solvent,
+            "opt_level": opt_level,
+            "validation": asdict(validation),
+            "ph": ph,
+            **policy.provenance(),
+        }
         if "component_states" in data and "error" not in result:
             result["component_states"] = data["component_states"]
         return result
@@ -197,6 +239,7 @@ def optimize(
         builder=builder, molecular=molecular, container=container
     )
     arguments.update(policy.provenance())
+    arguments.update(validation=asdict(validation), ph=ph)
     arguments["parent_geometry_id"] = input_id
     with storage.connect(workspace=workspace) as db:
         parent = scientific.geometry_record(db=db, geometry_id=input_id)
@@ -226,6 +269,13 @@ def _require_available(
     builder: command_builders.XTBCommandBuilder,
     container: execution.ApptainerArgs | None,
 ) -> None:
+    if container is None and shutil.which(builder.executable) is None:
+        raise ValueError(
+            "xTB executable not found on PATH.\n\n"
+            "Use an explicit executable:\n  --executable /path/to/xtb\n\n"
+            "Or use the Apptainer runtime:\n  --runtime apptainer\n\n"
+            + execution.container_build_help(builder=builder)
+        )
     # Convert probe diagnostics into one CLI error, retaining runtime failure details.
     with warnings.catch_warnings(record=True) as diagnostics:
         warnings.simplefilter("always", RuntimeWarning)
@@ -236,7 +286,7 @@ def _require_available(
     details = "\n".join(str(item.message).strip() for item in diagnostics)
     raise ValueError(
         f"xTB executable unavailable in the {runtime} runtime: {builder.executable}.\n"
-        "Specify --executable PATH or --runtime apptainer --image PATH."
+        "Check --executable PATH and the selected runtime."
         + (f"\n{details}" if details else "")
     )
 
@@ -372,13 +422,41 @@ def _save_preoptimization(
         parent = scientific.geometry_record(db=db, geometry_id=input_id)
         xyz = _optimized_xyz(directory=directory, input_xyz=str(parent["xyz"]))
         boundary = cast(int | None, parent.get("fragment_boundary"))
-        if boundary is not None:
-            primary, secondary = complexes.fragments(xyz=xyz, boundary=boundary)
-            interaction.validate_fragment_spacing(primary, secondary)
+        original = pose_validation.reference(db=db, record=parent)
+        validation = pose_geometry.validate_pose(
+            xyz=xyz,
+            reference_xyz=original,
+            boundary=boundary,
+            smiles=str(parent["smiles"]),
+            secondary_smiles=cast(str | None, parent.get("secondary_smiles")),
+            config=pose_geometry.ValidationConfig(
+                **cast(dict, arguments["validation"])
+            ),
+        )
+        if not validation["valid"]:
+            return _reject_pose(
+                db=db,
+                workspace=workspace,
+                directory=directory,
+                input_id=input_id,
+                molecule_id=molecule_id,
+                arguments=arguments,
+                validation=validation,
+            )
+        parsed = xtb.parse(
+            Operation.OPTIMIZATION,
+            output.CalculationArtifacts(
+                directory,
+                (directory / STDOUT_FILE).read_text(),
+                (directory / STDERR_FILE).read_text(),
+            ),
+        )
         parameters = arguments | {
             "input_hash": scientific.computation_hash(arguments),
             "method": "GFN2-xTB",
             "converged": True,
+            "pose_validation": validation,
+            "energy_hartree": parsed["energy"],
             "working_directory": str(directory),
         }
         identifier = scientific.insert_geometry(
@@ -401,6 +479,7 @@ def _run_development(
     container: execution.ApptainerArgs | None,
     molecular: scientific.MolecularData,
     timeout: int,
+    validation: pose_geometry.ValidationConfig,
 ) -> dict[str, object]:
     # Both native and container runs leave no input files, outputs or catalog records.
     with tempfile.TemporaryDirectory(prefix="pfas-xtb-dev-") as temporary:
@@ -418,7 +497,57 @@ def _run_development(
             return result
         try:
             xyz = _optimized_xyz(directory=directory, input_xyz=molecular["xyz"])
+            validity = pose_geometry.validate_pose(
+                xyz=xyz,
+                reference_xyz=molecular["xyz"],
+                boundary=molecular.get("fragment_boundary"),
+                config=validation,
+                smiles=molecular["smiles"],
+                secondary_smiles=molecular.get("secondary_smiles"),
+            )
+            if not validity["valid"]:
+                return {
+                    "error": "Chemical pose validation failed",
+                    "converged": True,
+                    "pose_validation": validity,
+                    "rejected_xyz": xyz,
+                }
             optimized = validate_input(data=dict(molecular) | {"xyz": xyz})
-            return dict(optimized) | {"created_by": "xtb"}
+            return dict(optimized) | {
+                "created_by": "xtb",
+                "converged": True,
+                "pose_validation": validity,
+            }
         except (OSError, ValueError) as error:
             return {"error": str(error)}
+
+
+def _reject_pose(
+    *,
+    db: sqlite3.Connection,
+    workspace: Path,
+    directory: Path,
+    input_id: str,
+    molecule_id: int,
+    arguments: dict[str, object],
+    validation: dict[str, object],
+) -> dict[str, object]:
+    artifacts = {}
+    for filename in (STDOUT_FILE, STDERR_FILE, xtb.OPTIMIZED_FILE):
+        artifacts[filename] = storage.put_artifact(
+            db=db, workspace=workspace, source=directory / filename
+        )
+    result: dict[str, object] = {
+        "error": "Chemical pose validation failed",
+        "converged": True,
+        "pose_validation": validation,
+        "artifacts": artifacts,
+        "working_directory": str(directory),
+    }
+    job_id = scientific.start_job(
+        db=db, molecule_id=molecule_id, arguments=arguments, input_geometry_id=input_id
+    )
+    scientific.finish_job(
+        db=db, job_id=job_id, outputs=result, status=scientific.FAILED
+    )
+    return result | {"job_id": job_id}

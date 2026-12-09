@@ -1,5 +1,6 @@
 """Render bounded ORCA molecular DFT decks."""
 
+import re
 from pathlib import Path
 
 from dashboard.core import execution
@@ -18,11 +19,38 @@ VERSION_PROBE = None
 
 def input_text(calculation: base.Calculation, geometry: xyz.Geometry) -> str:
     mode = "Opt" if calculation.operation == Operation.OPTIMIZATION else "SP"
+    keywords = [_keyword(calculation.method), "TightSCF", mode]
+    if calculation.basis is not None:
+        keywords.append(_keyword(calculation.basis))
+    solvation = _solvation(calculation)
     return (
-        f"! {PROTOCOL} {mode}\n"
-        f"* xyz {calculation.charge} {calculation.multiplicity}\n"
-        f"{geometry.coordinates}\n*\n"
+        f"! {' '.join(keywords)}\n"
+        + solvation
+        + f"* xyz {calculation.charge} {calculation.multiplicity}\n"
+        + f"{geometry.coordinates}\n*\n"
     )
+
+
+def _keyword(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9+*,()._-]+", value):
+        raise ValueError(
+            "ORCA method, basis and solvent must be single native keywords"
+        )
+    return value
+
+
+def _solvation(calculation: base.Calculation) -> str:
+    model = calculation.solvation
+    if model == "gas":
+        if calculation.solvent is not None:
+            raise ValueError("Gas phase excludes solvent")
+        return ""
+    if model not in ("cpcm", "smd") or not calculation.solvent:
+        raise ValueError("ORCA solvation requires cpcm or smd and a solvent")
+    solvent = _keyword(calculation.solvent)
+    if model == "cpcm":
+        return f"! CPCM({solvent})\n"
+    return f'%cpcm\n  smd true\n  SMDsolvent "{solvent}"\nend\n'
 
 
 def command_builder(
@@ -48,7 +76,7 @@ def prepare(calculation: base.Calculation) -> base.EngineJobSpec:
     return base.EngineJobSpec(
         CommandSpec(Engine.ORCA, arguments(calculation)),
         input_text(calculation, frame),
-        PROTOCOL,
+        input_text(calculation, frame).split("* xyz", 1)[0].strip(),
         (base.InputArtifact(base.SOURCE_FILE, frame.xyz),),
         tuple(
             EnvironmentVariable(name, value)

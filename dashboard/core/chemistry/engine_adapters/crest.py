@@ -29,6 +29,8 @@ def command_builder(
         multiplicity=calculation.multiplicity,
         cpus=calculation.cpus,
         quick=calculation.crest_quick,
+        solvation=calculation.solvation,
+        solvent=calculation.solvent,
     )
 
 

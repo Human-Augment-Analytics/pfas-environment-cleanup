@@ -28,6 +28,11 @@ class ChemistryRequest(TypedDict):
     multiplicity: int
     max_cycles: NotRequired[int]
     crest_quick: NotRequired[bool]
+    solvation: NotRequired[str]
+    solvent: NotRequired[str]
+    opt_level: NotRequired[str]
+    method: NotRequired[str]
+    basis: NotRequired[str]
 
 
 class ChemistryProtocol(TypedDict):

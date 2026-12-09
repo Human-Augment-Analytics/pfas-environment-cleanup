@@ -7,7 +7,7 @@ from typing import cast
 import numpy as np
 
 from dashboard.core.chemistry import interaction
-from pfas.core import coordinates, scientific
+from pfas.core import coordinates, docking, scientific
 from pfas.core import workspace as storage
 from qespresso_pipeline import molecular_placement
 
@@ -246,3 +246,132 @@ def extract_fragments(
             )
             result.append(scientific.geometry_record(db=db, geometry_id=identifier))
         return result
+
+
+def dock_geometries(
+    *,
+    workspace: Path,
+    host: str,
+    guest: str,
+    config: "docking.DockingConfig",
+    charge: int | None = None,
+    multiplicity: int | None = None,
+    force: bool = False,
+    no_save: bool = False,
+) -> list[dict[str, object]]:
+    """Generate pure rigid poses, then independently cache each catalog geometry."""
+    from dataclasses import asdict
+
+    from pfas.core import pose_geometry
+
+    policy = scientific.execution_policy(force=force, no_save=no_save)
+    scientific.require_current(workspace=workspace)
+    with storage.connect(workspace=workspace) as db:
+        primary = scientific.geometry_record(db=db, geometry_id=host)
+        secondary = scientific.geometry_record(db=db, geometry_id=guest)
+    if any("secondary_molecule_id" in item for item in (primary, secondary)):
+        raise ValueError("Docking requires two isolated molecular geometries")
+    host_symbols, host_points = pose_geometry.read(str(primary["xyz"]))
+    guest_symbols, guest_points = pose_geometry.read(str(secondary["xyz"]))
+    poses = docking.generate_poses(
+        host_mol=pose_geometry.ordered_molecule(
+            smiles=str(primary["smiles"]), xyz=str(primary["xyz"])
+        ),
+        host_syms=host_symbols,
+        host_xyz=host_points,
+        guest_mol=pose_geometry.ordered_molecule(
+            smiles=str(secondary["smiles"]), xyz=str(secondary["xyz"])
+        ),
+        guest_syms=guest_symbols,
+        guest_xyz=guest_points,
+        config=config,
+    )
+    if not poses:
+        raise ValueError("No clash-free docking poses could be generated")
+    parameters = _combined_parameters(
+        primary=primary,
+        secondary=secondary,
+        gap=DEFAULT_GAP,
+        charge=charge,
+        multiplicity=multiplicity,
+    )
+    parameters.pop("gap")
+    from rdkit import rdBase
+
+    parameters.update(
+        method="docking",
+        docking=asdict(config),
+        rdkit_version=rdBase.rdkitVersion,
+        **policy.provenance(),
+    )
+    result = []
+    for index, (points, orientation) in enumerate(poses):
+        xyz = pose_geometry.write(
+            host_symbols + guest_symbols, np.vstack((host_points, points))
+        )
+        details = parameters | {"pose_index": index, "placement": orientation}
+        result.append(
+            _save_pose(
+                workspace=workspace,
+                primary=primary,
+                secondary=secondary,
+                xyz=xyz,
+                parameters=details,
+                policy=policy,
+            )
+        )
+    return result
+
+
+def _save_pose(
+    *,
+    workspace: Path,
+    primary: dict[str, object],
+    secondary: dict[str, object],
+    xyz: str,
+    parameters: dict[str, object],
+    policy: scientific.ExecutionPolicy,
+) -> dict[str, object]:
+    boundary = len(coordinates.ensemble(str(primary["xyz"]))[0].elements)
+    charge, spin = parameters["charge"], parameters["multiplicity"]
+    if charge is not None and spin is not None:
+        coordinates.validate_spin(
+            coordinates.ensemble(xyz)[0], cast(int, charge), cast(int, spin)
+        )
+    if not policy.save:
+        return {
+            "smiles": primary["smiles"],
+            "secondary_smiles": secondary["smiles"],
+            "xyz": xyz,
+            "fragment_boundary": boundary,
+            "charge": charge,
+            "multiplicity": spin,
+            "parent_geometry_id": primary["geometry_id"],
+            "secondary_parent_geometry_id": secondary["geometry_id"],
+            "component_states": parameters["component_states"],
+            "created_by": "combine",
+            "parameters": parameters,
+        }
+    with storage.connect(workspace=workspace, write=True) as db:
+        cached = (
+            None
+            if policy.bypass_cache
+            else scientific.cached_geometry(db=db, arguments=parameters)
+        )
+        identifier = (
+            cached["id"]
+            if cached
+            else scientific.insert_geometry(
+                db=db,
+                molecule_id=cast(int, primary["molecule_id"]),
+                secondary_molecule_id=cast(int, secondary["molecule_id"]),
+                xyz=xyz,
+                fragment_boundary=boundary,
+                created_by="combine",
+                parent_geometry_id=str(primary["geometry_id"]),
+                secondary_parent_geometry_id=str(secondary["geometry_id"]),
+                parameters=parameters
+                | {"input_hash": scientific.computation_hash(parameters)},
+            )
+        )
+        return scientific.geometry_record(db=db, geometry_id=identifier)

@@ -16,10 +16,10 @@ def migrate(*, workspace: Path) -> dict[str, str | int]:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version == VERSION:
             return {"schema_version": VERSION, "migration": "already applied"}
-        if version not in (2, 3):
-            raise ValueError("Migration requires catalog schema v2 or v3")
+        if version not in (2, 3, 4):
+            raise ValueError("Migration requires catalog schema v2, v3 or v4")
         backup = workspace / (
-            BACKUP_FILE if version == 2 else "catalog.v3.backup.sqlite"
+            BACKUP_FILE if version == 2 else f"catalog.v{version}.backup.sqlite"
         )
         with backup.open("xb"):
             pass
@@ -36,9 +36,11 @@ def _upgrade(*, db: sqlite3.Connection, workspace: Path, version: int) -> None:
         db.execute("BEGIN IMMEDIATE")
         if version == 2:
             _upgrade_v2(db=db, workspace=workspace)
-        _apply_sql(db=db, filename="geometry_provenance.sql")
-        _import_geometry_provenance(db=db)
-        _apply_sql(db=db, filename="geometry_constraints.sql")
+        if version < 4:
+            _apply_sql(db=db, filename="geometry_provenance.sql")
+            _import_geometry_provenance(db=db)
+            _apply_sql(db=db, filename="geometry_constraints.sql")
+        _apply_sql(db=db, filename="molecular_lineage.sql")
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration foreign-key validation failed")
         db.execute(f"PRAGMA user_version={VERSION}")

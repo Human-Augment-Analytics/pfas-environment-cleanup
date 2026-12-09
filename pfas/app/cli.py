@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from pfas.app import containers as containers_cli
 from pfas.app import scientific as scientific_cli
 from pfas.core import candidates, geometries, legacy
 from pfas.core import workspace as storage
@@ -139,6 +140,19 @@ def geometry_parsers(groups: argparse._SubParsersAction) -> None:
     split.add_argument("identifier")
     scientific_cli.add_execution_options(split)
     split.set_defaults(func=scientific_cli.extract_fragments)
+    ranking = geometry.add_parser(
+        "rank", help="Rank validated optimized complexes by relative electronic energy"
+    )
+    ranking.add_argument("identifiers", nargs="*")
+    ranking.set_defaults(func=scientific_cli.rank_poses)
+    check = geometry.add_parser(
+        "validate", help="Heuristic noncovalent pose validation"
+    )
+    check.add_argument("identifier")
+    check.add_argument("--dissociation-cutoff", type=float, default=4.0)
+    check.add_argument("--close-contact-scale", type=float, default=0.78)
+    check.add_argument("--connectivity-scale", type=float, default=1.15)
+    check.set_defaults(func=scientific_cli.validate_geometry)
     ensemble = groups.add_parser("ensembles").add_subparsers(required=True)
     add = ensemble.add_parser("add")
     add.add_argument("geometry_ids", nargs="+")
@@ -194,10 +208,12 @@ def get_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="JSON is the default output format"
     )
     groups = parser.add_subparsers(required=True)
+    containers_cli.add_parsers(groups)
     geometry_parsers(groups)
     scientific_cli.add_parsers(groups)
     scientific_cli.xtb_parser(groups)
     scientific_cli.combine_parser(groups)
+    scientific_cli.orca_parser(groups)
     administration = groups.add_parser("catalog").add_subparsers(required=True)
     init = administration.add_parser(
         "init", help="Create a workspace with all 1,000 original candidates"
@@ -221,6 +237,16 @@ def get_parser() -> argparse.ArgumentParser:
         required=True
     )
     queries.add_parser("list").set_defaults(func=list_candidates)
+    for name, function in (
+        ("validate", scientific_cli.validate_molecule),
+        ("protonate", scientific_cli.protonate_molecule),
+    ):
+        child = queries.add_parser(name)
+        child.add_argument("identifier", help="Candidate ID or molecule:ID")
+        child.add_argument("--ph", type=float, default=7.0)
+        if name == "protonate":
+            scientific_cli.add_execution_options(child)
+        child.set_defaults(func=function)
     for name in (
         "show",
         "geometries",
@@ -251,19 +277,25 @@ def main_from_argv(*, argv: Sequence[str] | None = None) -> int:
     parser = get_parser()
     options = vars(parser.parse_args(argv))
     func = options.pop("func")
-    options.pop("json")
+    json_output = options.pop("json")
     try:
+        if func in (containers_cli.status, containers_cli.build):
+            options.pop("workspace")
+            return func(json_output=json_output, **options)
         result = func(**options)
         if isinstance(result, bytes):
             sys.stdout.buffer.write(result)
         else:
             print(json.dumps(result, indent=2, allow_nan=False))
-        return (
-            1
-            if isinstance(result, dict)
-            and (result.get("error") or result.get("failed"))
-            else 0
-        )
+        return 1 if _failed(result) else 0
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"pfas: {error}", file=sys.stderr)
         return 1
+
+
+def _failed(result: object) -> bool:
+    if isinstance(result, list):
+        return any(_failed(item) for item in result)
+    return isinstance(result, dict) and bool(
+        result.get("error") or result.get("failed")
+    )

@@ -209,3 +209,52 @@ def test_help(arguments: tuple[str, ...]) -> None:
     result = invoke(*arguments)
     assert result.returncode == 0
     assert "Examples:" in result.stdout
+
+
+@pytest.mark.parametrize("engine", ["XTB", "ORCA", "CP2K", "CREST", "CENSO"])
+def test_repository_container_defaults(
+    engine: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine_cli import core
+    from engines.core import command_builders
+
+    inputs = {"input_file": tmp_path / "input"}
+    if engine == "CP2K":
+        inputs.update(
+            basis_file=tmp_path / "basis", potential_file=tmp_path / "potential"
+        )
+    if engine == "CENSO":
+        inputs["config_file"] = tmp_path / "config"
+    builder = getattr(command_builders, f"{engine}CommandBuilder")(**inputs)
+    monkeypatch.chdir(tmp_path)
+    expected = Path(core.__file__).resolve().parents[1] / "containers" / builder.IMAGE
+    monkeypatch.setattr(Path, "is_file", lambda path: path == expected)
+    assert core.resolve_container_image(builder=builder, engine_name=engine) == expected
+
+
+def test_container_override_and_missing_guidance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine_cli import core
+    from engines.core.command_builders import XTBCommandBuilder
+
+    builder = XTBCommandBuilder(input_file=tmp_path / "input")
+    monkeypatch.chdir(tmp_path)
+    image = tmp_path / "custom.sif"
+    image.touch()
+    assert (
+        core.resolve_container_image(
+            builder=builder, engine_name="xTB", image=Path("custom.sif")
+        )
+        == image
+    )
+    monkeypatch.setattr(Path, "is_file", lambda path: False)
+    with pytest.raises(ValueError) as error:
+        core.resolve_container_image(builder=builder, engine_name="xTB")
+    message = str(error.value)
+    assert "xTB container image not found:\n  containers/xtb.sif" in message
+    assert "apptainer build --fakeroot containers/xtb.sif containers/xtb.def" in message
+    assert "sudo apptainer build containers/xtb.sif containers/xtb.def" in message
+    assert "containers/README.md" in message
+    with pytest.raises(ValueError, match="custom.sif"):
+        core.resolve_container_image(builder=builder, engine_name="xTB", image=image)

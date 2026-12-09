@@ -13,7 +13,7 @@ WORKSPACE_ENV = "PFAS_WORKSPACE"
 DATABASE_FILE = "catalog.sqlite"
 ARTIFACT_DIRECTORY = "artifacts"
 SCHEMA_VERSION = 2
-INLINE_SCHEMA_VERSION = 4
+INLINE_SCHEMA_VERSION = 5
 COPY_BLOCK_BYTES = 1024 * 1024
 
 
@@ -94,6 +94,7 @@ def connect(*, workspace: Path, write: bool = False) -> Iterator[sqlite3.Connect
     try:
         if db.execute("PRAGMA user_version").fetchone()[0] not in (
             SCHEMA_VERSION,
+            4,
             INLINE_SCHEMA_VERSION,
         ):
             raise ValueError("Unsupported scientific catalog schema version")

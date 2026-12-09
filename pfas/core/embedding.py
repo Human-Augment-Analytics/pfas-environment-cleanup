@@ -172,7 +172,7 @@ def generate(
             multiplicity=multiplicity,
         )
     scientific.require_current(workspace=workspace)
-    if not value.isdecimal():
+    if not value.isdecimal() and not value.startswith("molecule:"):
         try:
             rdkit_geometry.electronic_state(smiles=value)
         except ValueError as error:
@@ -432,7 +432,12 @@ def _generate_unsaved(
     multiplicity: int | None,
 ) -> dict[str, object]:
     smiles = value
-    if value.isdecimal():
+    if value.startswith("molecule:"):
+        from pfas.core import protonation
+
+        with storage.connect(workspace=workspace) as db:
+            smiles = protonation.lookup(db=db, identifier=value)["smiles"]
+    elif value.isdecimal():
         with storage.connect(workspace=workspace) as db:
             row = db.execute(
                 "SELECT m.smiles FROM candidates c JOIN molecules m ON m.id=c.molecule_id WHERE c.id=?",

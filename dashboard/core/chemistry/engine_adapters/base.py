@@ -26,6 +26,11 @@ class Calculation:
     cpus: int
     crest_quick: bool = False
     max_cycles: int | None = None
+    solvation: str = "gas"
+    solvent: str | None = None
+    opt_level: str | None = None
+    method: str = "r2SCAN-3c"
+    basis: str | None = None
 
     @classmethod
     def from_request(cls, request: ChemistryRequest, cpus: int) -> "Calculation":
@@ -42,6 +47,11 @@ class Calculation:
             cpus,
             request.get("crest_quick", False),
             request.get("max_cycles"),
+            solvation=request.get("solvation", "gas"),
+            solvent=request.get("solvent"),
+            opt_level=request.get("opt_level"),
+            method=request.get("method", "r2SCAN-3c"),
+            basis=request.get("basis"),
         )
 
 

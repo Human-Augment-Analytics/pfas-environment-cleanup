@@ -279,8 +279,12 @@ def test_xtb_missing_executable_stops_before_version_and_execution(
     assert cli.main_from_argv(argv=arguments) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert f"unavailable in the {runtime} runtime" in captured.err
-    assert "--executable PATH" in captured.err
+    assert (
+        "executable not found on PATH"
+        if runtime == "native"
+        else "unavailable in the apptainer runtime"
+    ) in captured.err
+    assert "--executable " in captured.err
     assert "RuntimeWarning" not in captured.err
     assert not (catalog / optimization.RUN_DIRECTORY).exists()
     assert (catalog / workspace.DATABASE_FILE).read_bytes() == before
@@ -448,3 +452,42 @@ def test_interim_v3_migration_preserves_job_history(tmp_path: Path) -> None:
         assert geometry["xyz"] == xyz
         assert json.loads(geometry["parameters_json"])["seed"] == 42
     assert (tmp_path / "catalog.v3.backup.sqlite").is_file()
+
+
+def test_xtb_default_missing_image_fails_before_probe(
+    catalog: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data = embedding.generate(workspace=catalog, value="O")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(data)))
+    monkeypatch.chdir(tmp_path)
+    original = Path.is_file
+
+    def is_file(path: Path) -> bool:
+        return False if path.name == "xtb.sif" else original(path)
+
+    def forbidden(**kwargs: object) -> None:
+        pytest.fail("Missing image reached an engine probe")
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(optimization.execution, "is_available", forbidden)
+    assert (
+        cli.main_from_argv(
+            argv=[
+                "--workspace",
+                str(catalog),
+                "xtb",
+                "--optimize",
+                "--runtime",
+                "apptainer",
+                "--no-save",
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "xTB container image not found:\n  containers/xtb.sif" in captured.err
+    assert not (catalog / optimization.RUN_DIRECTORY).exists()

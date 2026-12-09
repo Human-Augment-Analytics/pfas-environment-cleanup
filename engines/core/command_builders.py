@@ -106,6 +106,9 @@ class XTBCommandBuilder:
     cpus: int = 1
     input_name: str = INPUT_FILENAME
     optimize: bool = False
+    solvation: str = "gas"
+    solvent: str | None = None
+    opt_level: str | None = None
 
     def __post_init__(self) -> None:
         _validate_input_name(self.input_name)
@@ -121,6 +124,9 @@ class XTBCommandBuilder:
             multiplicity=self.multiplicity,
             cpus=self.cpus,
             optimize=self.optimize,
+            solvation=self.solvation,
+            solvent=self.solvent,
+            opt_level=self.opt_level,
         )
         return [self.executable, *command[1:]]
 
@@ -259,12 +265,19 @@ class CRESTCommandBuilder:
     cpus: int = 1
     input_name: str = INPUT_FILENAME
     quick: bool = False
+    solvation: str = "gas"
+    solvent: str | None = None
 
     xtb_executable: str = XTBCommandBuilder.EXECUTABLE
 
     BLAS_THREAD_ENV: ClassVar[str] = "OPENBLAS_NUM_THREADS"
 
     def __post_init__(self) -> None:
+        xtb.solvation_arguments(solvation=self.solvation, solvent=self.solvent)
+        if self.quick and (self.solvation != "gas" or self.solvent is not None):
+            raise ValueError(
+                "quick has fixed GBSA water settings; omit solvation overrides"
+            )
         if self.xtb_executable != XTBCommandBuilder.EXECUTABLE:
             raise ValueError(
                 "CREST resolves xtb through PATH; a probe override cannot select its dependency"
@@ -282,7 +295,13 @@ class CRESTCommandBuilder:
             "--gfn2",
             "-T",
             str(self.cpus),
-            *(self.QUICK_ARGUMENTS if self.quick else ()),
+            *(
+                self.QUICK_ARGUMENTS
+                if self.quick
+                else xtb.solvation_arguments(
+                    solvation=self.solvation, solvent=self.solvent
+                )
+            ),
             "--chrg",
             str(self.charge),
             "--uhf",

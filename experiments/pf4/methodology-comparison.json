@@ -1,0 +1,35 @@
+{
+  "upstream_commit": "385ab9f0a1c400e425b7e7956de1a84b10c0721a",
+  "comparison": "Identical component graphs, coordinates and default docking parameters",
+  "input_sha256": {
+    "host.xyz": "5f81d3b7c0a0afee8ce2baaf08f90c8ae0b07ff923d8d963039d265b1eb7be51",
+    "guest.xyz": "309838edb9ef3b54d9285761cffffe9732d3351be73cebfd8129e879a275a34a",
+    "complex.xyz": "4fb0742630fee5a7aef8d531604a43213ce0023012b9e5f3d3217abf1a0d9b72"
+  },
+  "docking_pose_count": 24,
+  "maximum_coordinate_difference_angstrom": 0.0,
+  "historical_complex_validation": {
+    "valid": true,
+    "checks": {
+      "connectivity": {
+        "passed": true,
+        "scale": 1.15,
+        "added_bonds": [],
+        "removed_bonds": []
+      },
+      "dissociation": {
+        "passed": true,
+        "minimum_distance": 1.8646167858048717,
+        "cutoff": 4.0
+      },
+      "close_contacts": {
+        "passed": true,
+        "scale": 0.78,
+        "contacts": []
+      }
+    },
+    "rejection_reasons": [],
+    "heuristic": "noncovalent binding; not universal chemical validity"
+  },
+  "energy_comparison": "No new energy calculations; this comparison establishes geometry algorithm parity only"
+}

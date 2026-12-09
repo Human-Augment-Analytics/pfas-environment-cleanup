@@ -10,6 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import ClassVar, Protocol, runtime_checkable
 
+CONTAINERS_DIRECTORY = "containers"
+CONTAINERS_README = "containers/README.md"
+
 CONTAINER_WORKDIR = "/work"
 MEMORY_PATTERN = r"[1-9][0-9]*(?:[KMGTkmgt])?"
 TIME_PATTERN = r"(?:[0-9]+-)?[0-9]+(?::[0-5][0-9]){0,2}"
@@ -324,6 +327,44 @@ class EngineCommandBuilder(Protocol):
     def get_availability_command(self) -> list[str]: ...
     def get_version_command(self) -> list[str] | None: ...
     def parse_version(self, *, output: str) -> str | None: ...
+
+
+def container_build_help(*, builder: EngineCommandBuilder) -> str:
+    """Use existing builder filenames for build guidance and prerequisites."""
+    command = shlex.join(
+        apptainer_build(
+            image=f"{CONTAINERS_DIRECTORY}/{builder.IMAGE}",
+            definition=f"{CONTAINERS_DIRECTORY}/{builder.DEFINITION}",
+            fakeroot=True,
+        )
+    )
+    return (
+        f"Build it using:\n    pf_cli containers build {Path(builder.IMAGE).stem} --sudo\n\n"
+        f"Or from the repository root using:\n  {command}\n\n"
+        f"If fakeroot fails on WSL, try:\n  sudo {command.replace(' --fakeroot', '')}"
+        f"\n\nSee {CONTAINERS_README} for preparation instructions, including "
+        "licensed software and additional build inputs."
+    )
+
+
+def resolve_container_image(
+    *, builder: EngineCommandBuilder, engine_name: str, image: Path | None = None
+) -> Path:
+    """Resolve repository defaults or caller-relative overrides before probing."""
+    relative = Path(CONTAINERS_DIRECTORY) / builder.IMAGE
+    resolved = (
+        image.resolve()
+        if image is not None
+        else Path(__file__).resolve().parents[1] / relative
+    )
+    if not resolved.is_file():
+        displayed = str(image) if image is not None else str(relative)
+        raise ValueError(
+            f"{engine_name} container image not found:\n  {displayed}\n\n"
+            + f"Build the default image using:\n  pf_cli containers build {Path(builder.IMAGE).stem} --sudo\n\n"
+            + container_build_help(builder=builder)
+        )
+    return resolved
 
 
 # Compatibility for the original container-only consumer contract.

@@ -98,6 +98,13 @@ def require_current(*, workspace: Path) -> None:
 
 
 def resolve(*, db: sqlite3.Connection, value: str) -> tuple[int, str, str | None]:
+    if value.startswith("molecule:"):
+        row = db.execute(
+            "SELECT id,smiles FROM molecules WHERE id=?", (int(value.split(":")[1]),)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Unknown molecular species")
+        return row[0], row[1], None
     if value.isdecimal():
         row = db.execute(
             "SELECT m.id,m.smiles FROM candidates c JOIN molecules m ON m.id=c.molecule_id WHERE c.id=?",
@@ -208,6 +215,7 @@ def geometry_record(*, db: sqlite3.Connection, geometry_id: str) -> dict[str, ob
         "multiplicity": parameters.get("multiplicity", row["multiplicity"]),
         "created_by": row["created_by"],
         "parent_geometry_id": row["parent_geometry_id"],
+        "parameters": parameters,
     }
     if row["secondary_molecule_id"] is not None:
         result.update(
@@ -347,6 +355,7 @@ def list_geometries(
                 record = dict(details) | record
             else:
                 record.pop("component_states", None)
+                record.pop("parameters", None)
             if not xyz:
                 record.pop("xyz", None)
             result.append(

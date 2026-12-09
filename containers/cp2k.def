@@ -11,14 +11,29 @@ From: ubuntu:24.04
     apt-get update
     apt-get install -y --no-install-recommends ca-certificates curl bzip2
     /bin/sh /opt/install-miniforge.sh
-    /opt/conda/bin/conda create -y -p /opt/engine -c conda-forge cp2k=2024.1
+    /opt/conda/bin/conda create -y -p /opt/engine -c conda-forge 'cp2k=2024.1=openblas_nompi_*'
+    # Conda-forge's non-MPI package installs the OpenMP executable as cp2k.ssmp.
+    test -x /opt/engine/bin/cp2k.ssmp
+    ln -sf cp2k.ssmp /opt/engine/bin/cp2k
+    test -s /opt/engine/share/cp2k/data/BASIS_MOLOPT
+    test -s /opt/engine/share/cp2k/data/GTH_POTENTIALS
     /opt/conda/bin/conda clean -afy
 
 %environment
     export PATH=/opt/engine/bin:/opt/orca:/usr/bin:/bin
+    export CP2K_DATA_DIR=/opt/engine/share/cp2k/data
     export OMP_NUM_THREADS=1
     export OPENBLAS_NUM_THREADS=1
 
 %test
+    set -eu
     export PATH=/opt/engine/bin:$PATH
-    cp2k --version
+    export CP2K_DATA_DIR=/opt/engine/share/cp2k/data
+    test -x /opt/engine/bin/cp2k.ssmp
+    test "$(readlink /opt/engine/bin/cp2k)" = cp2k.ssmp
+    test -s "$CP2K_DATA_DIR/BASIS_MOLOPT"
+    test -s "$CP2K_DATA_DIR/GTH_POTENTIALS"
+    # Capture first so a CP2K failure cannot be hidden by the version check.
+    version=$(cp2k --version)
+    printf '%s\n' "$version"
+    printf '%s\n' "$version" | grep -E 'CP2K version .*2024\.1([[:space:]]|$)'

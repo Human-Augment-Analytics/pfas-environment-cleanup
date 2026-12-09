@@ -106,8 +106,8 @@ than upgrading. Installation commands were checked against these official source
 supports Linux x86_64 only. Scientific package versions are pinned; transitive
 conda/pip dependencies and Ubuntu package repositories are not locked. These
 are auditable starting definitions, not bitwise reproducible builds. Conda solve
-success, CP2K executable naming and all native runtime behavior still require a
-successful build and smoke on the target. No container registry or automatic
+success and all native runtime behavior still require a successful build and
+smoke test on the target. No container registry or automatic
 provisioning service is introduced.
 
 ## Native and HPC comparison
@@ -128,3 +128,88 @@ High-level container composition uses `--cleanenv` by default. Host modules stil
 configure Apptainer/MPI before launch. This is environment filtering, not complete
 reproducibility or filesystem isolation. No image verification status above has
 changed as a result of application integration tests.
+
+## Local container management
+
+Activate the project Python environment and put the repository root on `PATH` to
+use the `pf_cli` launcher. Every command below is also available as
+`python -m pfas containers ...`. Paths resolve from the repository root even when
+invoked elsewhere; the scientific catalog/workspace is not needed.
+
+```bash
+pf_cli containers status
+pf_cli containers status --json
+pf_cli containers build xtb --command-only
+pf_cli containers build xtb
+pf_cli containers build xtb --sudo
+pf_cli containers build xtb --force
+pf_cli containers build --outdated
+pf_cli containers build --outdated --sudo --workers 3
+```
+
+Status discovers standalone `containers/*.def` files and their matching `.sif`
+images. `chemistry.def` is legacy and excluded. The table shows size, build date,
+status and reason. `Current` means the recorded definition, local `%files` inputs
+and SIF hash match. `Missing build dependency` identifies absent local sources;
+ORCA and CENSO require the licensed installation described above. No proprietary
+software is fetched for you. `%files` stage copies and nonliteral source syntax
+are not supported by this local-input checker; unsupported inputs cannot be
+classified as current.
+
+An image without valid `ENGINE.build.json` metadata is `Unverified`.
+`apptainer inspect --deffile` compares embedded definitions when available, but a
+matching definition alone cannot verify external inputs used for an earlier
+build. Bulk builds report these images separately and leave them alone. Rebuild
+one deliberately with `pf_cli containers build ENGINE --force`, or authorize all
+unverified images in the bulk selection with `build --outdated --force`.
+Verified current images are skipped, except a named image with `--force`.
+
+Builds run from the repository root, using `apptainer build --fakeroot` by
+default. `--sudo` explicitly selects `sudo apptainer build` instead. Install
+Apptainer yourself and prepare required local inputs first. Command-only mode
+prints a shell command including the repository working directory and executes
+no build. It can preview unverified images without `--force`; executing their
+rebuild requires `--force`. Current images produce no command unless forced.
+Bulk execution first lists the build plan and reasons on stderr;
+failures are independent and the final summary returns a nonzero status if any
+selected build failed. Sequential execution is the default; `--workers` bounds
+parallel builds to at most 16. JSON output is available for build summaries too.
+
+Each build takes a per-image lock and produces a temporary sibling image. Failed
+builds or changed inputs during a build preserve the old image and metadata.
+After success, the image is atomically replaced and its metadata is published.
+The two files cannot be replaced atomically as a pair: interruption between their
+renames leaves a hash mismatch that status detects. Persistent lock files,
+metadata, temporary build directories and SIF images are Git-ignored.
+
+Metadata records the definition SHA-256, deterministic recursive hashes of only
+the referenced local files/directories, build timestamp, Apptainer version, Git
+commit and dirty state, exact executed argv (including the temporary output
+path), and resulting SIF SHA-256. Recursive hashing includes file names, contents,
+permissions and symlink targets; changes invalidate the corresponding image.
+Images without metadata need only dependency existence checks, since hashing
+cannot establish their provenance. Full image/dependency hashing occurs only
+through management commands, never on
+each scientific calculation. Calculations never automatically rebuild an image
+and still support explicit custom `--image` paths.
+
+This detects local build-input changes. It does **not** guarantee bitwise
+reproducibility or detect changes in remote package repositories, mutable Docker
+tags or other unpinned remote inputs. A current build record does not replace
+scientific smoke tests or change the verification claims above. Engine versions
+and MPI execution behavior are unchanged. The CP2K definition
+selects the non-MPI 2024.1 package and checks its executable and data files as
+described below.
+
+## CP2K local execution
+
+`cp2k.def` selects `cp2k=2024.1=openblas_nompi_*` from conda-forge. This
+variant provides `cp2k.ssmp`; the definition requires that executable and creates
+`/opt/engine/bin/cp2k -> cp2k.ssmp` for the existing command builders. It supports
+single-process execution with OpenMP threads, not multi-rank MPI execution.
+
+`CP2K_DATA_DIR` points to `/opt/engine/share/cp2k/data`. Both `%post` and `%test`
+check that `BASIS_MOLOPT` and `GTH_POTENTIALS` are present and nonempty. `%test`
+executes `cp2k --version`, checks its exit status and requires version 2024.1.
+The corrected definition still needs a local build and runtime validation;
+these management tests do not build containers.
