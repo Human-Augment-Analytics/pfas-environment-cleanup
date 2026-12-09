@@ -162,14 +162,17 @@ matching definition alone cannot verify external inputs used for an earlier
 build. Bulk builds report these images separately and leave them alone. Rebuild
 one deliberately with `pf_cli containers build ENGINE --force`, or authorize all
 unverified images in the bulk selection with `build --outdated --force`.
-Verified current images are skipped, except a named image with `--force`.
+Verified current images are skipped, except named or `--all` selections with `--force`.
 
 Builds run from the repository root, using `apptainer build --fakeroot` by
-default. `--sudo` explicitly selects `sudo apptainer build` instead. Install
-Apptainer yourself and prepare required local inputs first. Command-only mode
-prints a shell command including the repository working directory and executes
-no build. It can preview unverified images without `--force`; executing their
-rebuild requires `--force`. Current images produce no command unless forced.
+default. `--sudo` explicitly selects `sudo --non-interactive apptainer build`
+instead. Install Apptainer yourself and prepare required local inputs first.
+Command-only mode prints one PFAS CLI invocation per line, runs no build or sudo
+command, and never opens the catalog. The absolute launcher and
+active Python interpreter preserve the checkout and environment from arbitrary
+working directories. Generated invocations retain validation, metadata, locking
+and atomic image replacement. It can preview unverified images without
+`--force`; executing their rebuild requires `--force`. Current images produce no command unless forced.
 Bulk execution first lists the build plan and reasons on stderr;
 failures are independent and the final summary returns a nonzero status if any
 selected build failed. Sequential execution is the default; `--workers` bounds
@@ -213,3 +216,45 @@ check that `BASIS_MOLOPT` and `GTH_POTENTIALS` are present and nonempty. `%test`
 executes `cp2k --version`, checks its exit status and requires version 2024.1.
 The corrected definition still needs a local build and runtime validation;
 these management tests do not build containers.
+
+### External batch execution
+
+`--all` selects every standalone definition; current images still require
+`--force`, and unverified images require explicit `--force` authorization when
+executed. `--outdated` retains its narrower missing/outdated selection (plus
+unverified images with `--force`). Choose one engine, `--all`, or `--outdated`.
+Selection summaries go to stderr; stdout contains only shell commands. Each
+command names one engine, without recursive batch selection or internal workers.
+A missing local build dependency fails generation; fix it before using the file.
+
+```bash
+pf_cli containers build --outdated --force --sudo --command-only > commands.txt
+sudo -v
+parallel --jobs 4 --bar --joblog jobs.tsv --results 'logs/{#}/' < commands.txt
+```
+
+Authenticate before starting sudo builds. Every sudo invocation is noninteractive,
+so unavailable or expired credentials fail clearly instead of competing for a
+password prompt. Sudo timestamp policy must allow credentials to be reused by the
+batch processes (terminal-scoped policies may not); configure an appropriate
+administrator-approved policy on the build host. Long batches may outlive the
+credential timeout. `sudo -v` alone does not guarantee that every host policy will
+permit GNU Parallel jobs to reuse credentials. Fakeroot builds need no sudo step.
+Internal `--workers` execution remains available and uses the same noninteractive
+sudo policy.
+
+The reusable batch convention is `--all` for meaningful complete selections and
+`--command-only` for generation. For operations supporting it, GNU Parallel can
+manage concurrency and capture each command's stdout/stderr:
+
+```bash
+parallel --jobs 8 \
+    --bar \
+    --joblog jobs.tsv \
+    --results 'logs/{#}/' \
+    < commands.txt
+```
+
+Engine logs and artifacts retain their existing locations. This release applies
+the convention to container builds; scientific batch selection and bulk geometry
+retrieval remain deferred. Existing RDKit parallel execution is unchanged.

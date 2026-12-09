@@ -22,6 +22,7 @@ def _persist(
     molecule_id: int,
     arguments: dict[str, object],
     result: rdkit_geometry.EmbeddingResult,
+    bypass_cache: bool = False,
 ) -> dict[str, object]:
     if "error" in result:
         return {"error": result["error"]}
@@ -44,11 +45,19 @@ def _persist(
             "override_error": str(error),
         }
         result_record = _save_geometry(
-            workspace=workspace, molecule_id=molecule_id, arguments=arguments, data=data
+            workspace=workspace,
+            molecule_id=molecule_id,
+            arguments=arguments,
+            data=data,
+            bypass_cache=bypass_cache,
         )
         return result_record | {"error": str(error)}
     return _save_geometry(
-        workspace=workspace, molecule_id=molecule_id, arguments=arguments, data=data
+        workspace=workspace,
+        molecule_id=molecule_id,
+        arguments=arguments,
+        data=data,
+        bypass_cache=bypass_cache,
     )
 
 
@@ -58,8 +67,14 @@ def _save_geometry(
     molecule_id: int,
     arguments: dict[str, object],
     data: scientific.MolecularData,
+    bypass_cache: bool = False,
 ) -> dict[str, object]:
     with storage.connect(workspace=workspace, write=True) as db:
+        # Another CLI process may have completed the same request while we computed.
+        request = cast(dict[str, object], arguments["request"])
+        cached = None if bypass_cache else _cached_geometry(db=db, arguments=request)
+        if cached:
+            return scientific.geometry_record(db=db, geometry_id=cached["id"])
         db.execute(
             "UPDATE molecules SET charge=?,multiplicity=? WHERE id=?",
             (data["charge"], data["multiplicity"], molecule_id),
@@ -199,6 +214,7 @@ def generate(
         molecule_id=molecule_id,
         arguments=arguments,
         result=rdkit_geometry.embed_worker(smiles, seed),
+        bypass_cache=policy.bypass_cache,
     )
     return result | ({"candidate_id": candidate_id} if candidate_id else {})
 
@@ -275,6 +291,7 @@ def generate_batch(
                 row=row,
                 arguments=arguments,
                 save=policy.save,
+                bypass_cache=policy.bypass_cache,
             )
             if not policy.save:
                 cast(list[dict[str, object]], summary["geometries"]).append(result)
@@ -332,6 +349,7 @@ def _complete_embedding(
     row: sqlite3.Row,
     arguments: dict[str, object],
     save: bool,
+    bypass_cache: bool = False,
 ) -> dict[str, object]:
     try:
         outcome = future.result()
@@ -344,6 +362,7 @@ def _complete_embedding(
         molecule_id=row["molecule_id"],
         arguments=arguments,
         result=outcome,
+        bypass_cache=bypass_cache,
     )
 
 

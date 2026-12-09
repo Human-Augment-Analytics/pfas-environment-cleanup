@@ -354,3 +354,17 @@ Updated 2026-12-08 during Bash completion integration:
   completion, with read-only catalog queries and filename-only container discovery.
   Missing workspaces must yield no dynamic matches without initialization. Prefer
   activated uv environments and minimal Bash registration over custom wrappers.
+
+
+Updated 2026-12-08 during composable batch command generation:
+
+- Generate one shell-escaped existing PFAS invocation per selected operation,
+  using the active Python interpreter and an absolute launcher path. Keep stdout
+  for commands and plans on stderr; generation must not build, authenticate or
+  mutate a catalog. Resolve batch selections before emitting commands.
+- Delegate external concurrency and captured output to GNU Parallel. Preserve
+  internal container workers and RDKit parallelism. Use noninteractive sudo for
+  builds, with explicit authentication before launching a batch.
+- Test catalog concurrency with independent processes. Serialize persistence
+  cache rechecks with writes and preserve intentional forced observations; keep
+  engine execution outside database write transactions.

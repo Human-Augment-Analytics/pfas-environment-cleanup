@@ -30,6 +30,8 @@ printf '%s\\n' "${COMPREPLY[@]}"
         ("./pf_cli rdkit --rel", "--relaxation"),
         ("./pf_cli rdkit --relaxation m", "mmff"),
         ("./pf_cli containers build x", "xtb"),
+        ("./pf_cli containers build --a", "--all"),
+        ("./pf_cli containers build --command", "--command-only"),
     ],
 )
 def test_registered_bash_completion(line: str, expected: str) -> None:

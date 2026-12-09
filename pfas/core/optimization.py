@@ -261,6 +261,7 @@ def optimize(
         input_id=input_id,
         arguments=arguments,
         timeout=timeout,
+        bypass_cache=policy.bypass_cache,
     )
 
 
@@ -336,6 +337,7 @@ def _run_optimization(
     input_id: str,
     arguments: dict[str, object],
     timeout: int,
+    bypass_cache: bool = False,
 ) -> dict[str, object]:
     root = workspace / RUN_DIRECTORY
     root.mkdir(exist_ok=True)
@@ -357,6 +359,7 @@ def _run_optimization(
             input_id=input_id,
             molecule_id=molecule_id,
             arguments=arguments,
+            bypass_cache=bypass_cache,
         )
     except (OSError, ValueError) as error:
         return {"error": str(error), "working_directory": str(directory)}
@@ -417,8 +420,16 @@ def _save_preoptimization(
     input_id: str,
     molecule_id: int,
     arguments: dict[str, object],
+    bypass_cache: bool = False,
 ) -> dict[str, object]:
     with storage.connect(workspace=workspace, write=True) as db:
+        cached = (
+            None
+            if bypass_cache or arguments["version"] is None
+            else scientific.cached_geometry(db=db, arguments=arguments)
+        )
+        if cached:
+            return scientific.geometry_record(db=db, geometry_id=cached["id"])
         parent = scientific.geometry_record(db=db, geometry_id=input_id)
         xyz = _optimized_xyz(directory=directory, input_xyz=str(parent["xyz"]))
         boundary = cast(int | None, parent.get("fragment_boundary"))

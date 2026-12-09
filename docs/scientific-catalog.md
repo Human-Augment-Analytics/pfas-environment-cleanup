@@ -317,3 +317,30 @@ RDKit batch development runs return unsaved molecular JSON in the summary’s
 and creation time. Add `--verbose` for complete stored provenance and `--xyz` for
 coordinates (the flags are independent). `geometries get` returns complete
 molecular JSON for engine pipes; `geometries export ID` emits raw XYZ.
+
+
+## Independent process concurrency
+
+Catalog connections use a 30-second SQLite busy timeout. Writable connections
+ensure WAL journal mode; read-only commands do not change journal configuration.
+SQLite still permits only one writer at a time: `BEGIN IMMEDIATE` serializes the
+read/check/insert portion of persistence, with related records committed or
+rolled back together. RDKit embeddings, conformer generation and xTB engine
+execution happen outside these write transactions. A competing writer can time
+out and fail explicitly; SQLite is not an unbounded job queue.
+
+Persistence rechecks embedding, conformer ensemble and xTB caches after obtaining
+the write lock, so overlapping normal requests reuse the committed result even
+when both processes computed it. Explicit `--force` reruns remain separate
+observations with their own provenance. Geometry identity alone is deliberately
+not unique: equal coordinates can have distinct methods or provenance. Existing
+calculation specification uniqueness and atomic related-result transactions
+remain in effect. Duplicate calculation *execution* is possible; this does not
+introduce a scheduler or a claim/lease service.
+
+Use a local filesystem supporting SQLite WAL shared memory and locking. Do not
+run concurrent catalog writers on network filesystems without verified SQLite
+locking support. Initialize and migrate a workspace before launching a batch;
+initialization and schema migration are administrative operations, not batch jobs.
+See [container batch execution](../containers/README.md#external-batch-execution)
+for GNU Parallel command generation and log capture.

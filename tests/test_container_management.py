@@ -4,6 +4,7 @@ import fcntl
 import json
 import shlex
 import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from pfas.app import cli
-from pfas.core import containers
+from pfas.core import commands, containers
 
 
 @pytest.fixture
@@ -164,6 +165,7 @@ def test_build_commands(container: containers.Container) -> None:
     ]
     assert containers.build_command(container=container, sudo=True) == [
         "sudo",
+        "--non-interactive",
         "apptainer",
         "build",
         str(container.image),
@@ -288,12 +290,13 @@ def test_command_only_has_no_execution(
         == 0
     )
     output = capsys.readouterr().out
-    assert shlex.split(output.split(" && ")[1]) == [
-        "sudo",
-        "apptainer",
+    assert shlex.split(output) == [
+        sys.executable,
+        str(Path(commands.__file__).resolve().parents[2] / "pf_cli"),
+        "containers",
         "build",
-        str(cli_root / "containers/xtb.sif"),
-        str(cli_root / "containers/xtb.def"),
+        "xtb",
+        "--sudo",
     ]
     runtime.assert_not_called()
     assert not list((cli_root / "containers").glob("*.build.*"))
@@ -416,3 +419,108 @@ def test_cp2k_definition_test_executes_and_checks_version(
         ["/bin/sh", "-c", test_script], capture_output=True, text=True, check=False
     )
     assert result.returncode != 0
+
+
+@pytest.mark.parametrize("selection", ["--all", "--outdated"])
+def test_batch_commands_are_individual_and_preserve_options(
+    cli_root: Path, capsys: pytest.CaptureFixture[str], runtime: Mock, selection: str
+) -> None:
+    (cli_root / "containers/orca.def").write_text("Bootstrap: docker\n")
+    assert (
+        cli.main_from_argv(
+            argv=["containers", "build", selection, "--force", "--sudo", "--command-only"]
+        )
+        == 0
+    )
+    output = capsys.readouterr()
+    commands = [shlex.split(line) for line in output.out.splitlines()]
+    assert [command[-3:] for command in commands] == [
+        ["orca", "--sudo", "--force"],
+        ["xtb", "--sudo", "--force"],
+    ]
+    assert all(
+        "--all" not in command
+        and "--outdated" not in command
+        and "--command-only" not in command
+        for command in commands
+    )
+    assert "Build xtb" in output.err
+    runtime.assert_not_called()
+
+
+@pytest.mark.parametrize("selection", [[], ["xtb", "--all"], ["--all", "--outdated"]])
+def test_invalid_batch_selection(
+    cli_root: Path, selection: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert (
+        cli.main_from_argv(argv=["containers", "build", *selection, "--command-only"])
+        == 1
+    )
+    output = capsys.readouterr()
+    assert output.out == "" and "Supply one" in output.err
+
+
+def test_sudo_authentication_failure_does_not_build(
+    container: containers.Container, runtime: Mock
+) -> None:
+    runtime.side_effect = None
+    runtime.return_value = subprocess.CompletedProcess(
+        [], 1, stdout="", stderr="password required"
+    )
+    results = containers.build_many(
+        containers=[container], sudo=True, force=False, workers=1
+    )
+    assert results[0].outcome == containers.BUILD_FAILED
+    assert "sudo -v" in results[0].reason
+    assert runtime.call_count == 1
+    assert runtime.call_args.args[0] == ["sudo", "--non-interactive", "--validate"]
+    assert not container.image.exists()
+
+
+@pytest.mark.timeout(15)
+def test_generated_command_preserves_lifecycle_in_an_independent_process(
+    container: containers.Container, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import os
+    import shutil
+
+    source = Path(commands.__file__).resolve().parents[2]
+    # Isolate all build products while using the actual CLI implementation.
+    shutil.copytree(
+        source / "pfas",
+        tmp_path / "pfas",
+        ignore=shutil.ignore_patterns("data", "__pycache__"),
+    )
+    shutil.copyfile(source / "pf_cli", tmp_path / "pf_cli")
+    for package in ("dashboard", "engines", "engine_cli", "qespresso_pipeline"):
+        (tmp_path / package).symlink_to(source / package, target_is_directory=True)
+    monkeypatch.setattr(commands, "__file__", str(tmp_path / "pfas/core/commands.py"))
+    executable_directory = tmp_path / "bin"
+    executable_directory.mkdir()
+    apptainer = executable_directory / "apptainer"
+    apptainer.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "if sys.argv[1] == 'build': pathlib.Path(sys.argv[-2]).write_bytes(b'fixture image')\n"
+        "else: print('fixture version')\n"
+    )
+    apptainer.chmod(0o755)
+    command = commands.cli_command(arguments=["containers", "build", "xtb"])
+    environment = os.environ | {
+        "PATH": str(executable_directory) + os.pathsep + os.environ["PATH"]
+    }
+    for outcome in (containers.BUILD_SUCCEEDED, containers.BUILD_SKIPPED):
+        result = subprocess.run(
+            ["sh", "-c", command],
+            cwd="/tmp",
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert outcome in result.stdout
+    record = json.loads(container.record.read_text())
+    assert record["sif_sha256"] == containers.metadata.file_sha256(path=container.image)
+    assert record["command"][0] == "apptainer"
+    assert record["command"][-2] != str(container.image)
+    assert container.image.with_suffix(".build.lock").exists()

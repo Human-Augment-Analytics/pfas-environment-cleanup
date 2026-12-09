@@ -217,7 +217,7 @@ def status(*, container: Container) -> Status:
 def build_command(
     *, container: Container, sudo: bool, image: Path | None = None
 ) -> list[str]:
-    return (["sudo"] if sudo else []) + execution.apptainer_build(
+    return (["sudo", "--non-interactive"] if sudo else []) + execution.apptainer_build(
         image=str(image or container.image),
         definition=str(container.definition),
         fakeroot=not sudo,
@@ -240,7 +240,18 @@ def _build_record(
     }
 
 
+def require_sudo(*, root: Path) -> None:
+    authenticated = probe(argv=["sudo", "--non-interactive", "--validate"], root=root)
+    if authenticated is None:
+        raise ValueError(
+            "Noninteractive sudo authentication unavailable; run sudo -v before "
+            "starting builds and configure credentials usable by batch processes"
+        )
+
+
 def _execute_build(*, container: Container, sudo: bool) -> str:
+    if sudo:
+        require_sudo(root=container.root)
     inputs = input_hashes(container=container)
     # A sibling temporary directory keeps replacement on the same filesystem.
     with tempfile.TemporaryDirectory(

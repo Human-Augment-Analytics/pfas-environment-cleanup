@@ -5,7 +5,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -14,6 +14,9 @@ DATABASE_FILE = "catalog.sqlite"
 ARTIFACT_DIRECTORY = "artifacts"
 SCHEMA_VERSION = 2
 INLINE_SCHEMA_VERSION = 5
+BUSY_TIMEOUT_SECONDS = 30
+BUSY_TIMEOUT_MS = BUSY_TIMEOUT_SECONDS * 1000
+
 COPY_BLOCK_BYTES = 1024 * 1024
 
 
@@ -85,13 +88,18 @@ def _copy_seed(*, workspace: Path) -> None:
 
 
 @contextmanager
-def connect(*, workspace: Path, write: bool = False) -> Iterator[sqlite3.Connection]:
+def connect(*, workspace: Path, write: bool = False) -> Generator[sqlite3.Connection]:
     path = (workspace / DATABASE_FILE).resolve()
     mode = "rw" if write else "ro"
-    db = sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True)
+    db = sqlite3.connect(
+        path.as_uri() + f"?mode={mode}", uri=True, timeout=BUSY_TIMEOUT_SECONDS
+    )
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
     try:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        if write:
+            db.execute("PRAGMA journal_mode=WAL")
         if db.execute("PRAGMA user_version").fetchone()[0] not in (
             SCHEMA_VERSION,
             4,

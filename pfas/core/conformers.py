@@ -1,6 +1,7 @@
 """ETKDG ensembles with optional force-field relaxation and geometric pruning."""
 
 import math
+import sqlite3
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -186,6 +187,7 @@ def generate_geometries(
         molecule_id=molecule_id,
         generated=generated,
         arguments=arguments,
+        bypass_cache=policy.bypass_cache,
     )
 
 
@@ -193,21 +195,25 @@ def _cached(
     *, workspace: Path, arguments: dict[str, object]
 ) -> list[dict[str, object]]:
     with storage.connect(workspace=workspace) as db:
-        latest = db.execute(
-            "SELECT json_extract(parameters_json,'$.ensemble_id') FROM geometries "
-            "WHERE created_by='rdkit' AND json_extract(parameters_json,'$.ensemble_hash')=? ORDER BY rowid DESC LIMIT 1",
-            (scientific.computation_hash(arguments),),
-        ).fetchone()
-        if latest is None:
-            return []
-        rows = db.execute(
-            "SELECT id FROM geometries WHERE json_extract(parameters_json,'$.ensemble_id')=? "
-            "ORDER BY json_extract(parameters_json,'$.rank')",
-            (latest[0],),
-        ).fetchall()
-        return [
-            scientific.geometry_record(db=db, geometry_id=row["id"]) for row in rows
-        ]
+        return _cached_ensemble(db=db, arguments=arguments)
+
+
+def _cached_ensemble(
+    *, db: sqlite3.Connection, arguments: dict[str, object]
+) -> list[dict[str, object]]:
+    latest = db.execute(
+        "SELECT json_extract(parameters_json,'$.ensemble_id') FROM geometries "
+        "WHERE created_by='rdkit' AND json_extract(parameters_json,'$.ensemble_hash')=? ORDER BY rowid DESC LIMIT 1",
+        (scientific.computation_hash(arguments),),
+    ).fetchone()
+    if latest is None:
+        return []
+    rows = db.execute(
+        "SELECT id FROM geometries WHERE json_extract(parameters_json,'$.ensemble_id')=? "
+        "ORDER BY json_extract(parameters_json,'$.rank')",
+        (latest[0],),
+    ).fetchall()
+    return [scientific.geometry_record(db=db, geometry_id=row["id"]) for row in rows]
 
 
 def _persist(
@@ -216,10 +222,14 @@ def _persist(
     molecule_id: int,
     generated: list[dict[str, object]],
     arguments: dict[str, object],
+    bypass_cache: bool = False,
 ) -> list[dict[str, object]]:
     result = []
     ensemble_id = uuid.uuid4().hex
     with storage.connect(workspace=workspace, write=True) as db:
+        cached = [] if bypass_cache else _cached_ensemble(db=db, arguments=arguments)
+        if cached:
+            return cached
         db.execute(
             "UPDATE molecules SET charge=coalesce(charge,?),multiplicity=coalesce(multiplicity,?) WHERE id=?",
             (generated[0]["charge"], generated[0]["multiplicity"], molecule_id),

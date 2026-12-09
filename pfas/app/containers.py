@@ -2,12 +2,11 @@
 
 import argparse
 import json
-import shlex
 import sys
 from dataclasses import asdict
 
 from pfas.app import completion
-from pfas.core import containers
+from pfas.core import commands, containers
 
 
 def add_parsers(groups: argparse._SubParsersAction) -> None:
@@ -26,22 +25,29 @@ def add_parsers(groups: argparse._SubParsersAction) -> None:
         "engine", nargs="?"
     ).completer = completion.container_names
     build_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Select all standalone images; current images still require --force",
+    )
+    build_parser.add_argument(
         "--outdated",
         action="store_true",
         help="Build missing/outdated standalone images",
     )
     build_parser.add_argument(
-        "--sudo", action="store_true", help="Use sudo instead of fakeroot"
+        "--sudo",
+        action="store_true",
+        help="Use noninteractive sudo; authenticate with sudo -v first",
     )
     build_parser.add_argument(
         "--force",
         action="store_true",
-        help="Rebuild current named images; authorize rebuilding unverified images",
+        help="Rebuild selected current images; authorize rebuilding unverified images",
     )
     build_parser.add_argument(
         "--command-only",
         action="store_true",
-        help="Print build commands without building",
+        help="Print one PFAS invocation per selected build without building",
     )
     build_parser.add_argument(
         "--workers",
@@ -94,9 +100,12 @@ def _select(
     engine: str | None,
     outdated: bool,
     force: bool,
+    all: bool = False,
 ) -> tuple[list[containers.Container], list[containers.Status]]:
-    if bool(engine) == outdated:
-        raise ValueError("Supply one engine or --outdated")
+    if sum((bool(engine), outdated, all)) != 1:
+        raise ValueError("Supply one engine, --all, or --outdated")
+    if all:
+        return available, [containers.status(container=item) for item in available]
     if engine:
         selected = [item for item in available if item.engine == engine]
         if not selected:
@@ -147,6 +156,7 @@ def build(
     command_only: bool,
     workers: int,
     json_output: bool = False,
+    all: bool = False,
 ) -> int:
     if not 1 <= workers <= containers.MAX_WORKERS:
         raise ValueError(f"workers must be between 1 and {containers.MAX_WORKERS}")
@@ -154,7 +164,7 @@ def build(
         raise ValueError("--command-only prints shell commands; omit --json")
     available = containers.discover(root=containers.repository_root())
     selected, inventory = _select(
-        available=available, engine=engine, outdated=outdated, force=force
+        available=available, engine=engine, outdated=outdated, force=force, all=all
     )
     _show_plan(selected=selected, inventory=inventory)
     if command_only:
@@ -173,8 +183,12 @@ def _print_commands(
         if state.status == containers.CURRENT and not force:
             continue
         containers.validate_dependencies(container=item)
-        command = containers.build_command(container=item, sudo=sudo)
-        print(f"cd -- {shlex.quote(str(item.root))} && {shlex.join(command)}")
+        arguments = ["containers", "build", item.engine]
+        if sudo:
+            arguments.append("--sudo")
+        if force:
+            arguments.append("--force")
+        print(commands.cli_command(arguments=arguments))
     return 0
 
 
