@@ -23,6 +23,7 @@ STDOUT_FILE = "stdout.log"
 STDERR_FILE = "stderr.log"
 RUN_DIRECTORY = "runs"
 DEFAULT_TIMEOUT = scientific.DEFAULT_XTB_TIMEOUT
+PROTOCOL_VERSION = 1
 
 
 def validate_input(*, data: dict[str, object]) -> scientific.MolecularData:
@@ -152,10 +153,11 @@ def optimize(
     image: Path | None = None,
     container_executable: str = "apptainer",
     force: bool = False,
+    no_save: bool = False,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> dict[str, object]:
     """Pre-optimize in a unique working directory; store only an accepted geometry."""
-    scientific.require_current(workspace=workspace)
+    policy = scientific.execution_policy(force=force, no_save=no_save)
     if runtime not in ("native", "apptainer") or (runtime == "apptainer") != (
         image is not None
     ):
@@ -164,7 +166,15 @@ def optimize(
         )
     if timeout < 1:
         raise ValueError("timeout must be positive")
-    molecule_id, input_id, molecular = register_input(workspace=workspace, data=data)
+    # Development execution validates molecular data without opening a writable catalog.
+    molecule_id, input_id = None, None
+    if policy.save:
+        scientific.require_current(workspace=workspace)
+        molecule_id, input_id, molecular = register_input(
+            workspace=workspace, data=data
+        )
+    else:
+        molecular = validate_input(data=data)
     builder = command_builders.XTBCommandBuilder(
         input_file=Path(base.SOURCE_FILE),
         input_name=base.SOURCE_FILE,
@@ -179,9 +189,18 @@ def optimize(
         if image
         else None
     )
+    if not policy.save:
+        result = _run_development(
+            builder=builder, container=container, molecular=molecular, timeout=timeout
+        )
+        if "component_states" in data and "error" not in result:
+            result["component_states"] = data["component_states"]
+        return result
     arguments = _optimization_arguments(
         builder=builder, molecular=molecular, container=container
     )
+    arguments.update(policy.provenance())
+    assert molecule_id is not None and input_id is not None
     arguments["parent_geometry_id"] = input_id
     with storage.connect(workspace=workspace) as db:
         parent = scientific.geometry_record(db=db, geometry_id=input_id)
@@ -189,7 +208,7 @@ def optimize(
             arguments["component_states"] = parent["component_states"]
         cached = (
             None
-            if force or arguments["version"] is None
+            if policy.bypass_cache or arguments["version"] is None
             else scientific.cached_geometry(db=db, arguments=arguments)
         )
         if cached:
@@ -236,7 +255,7 @@ def _optimization_arguments(
         "runtime": "apptainer" if container else "native",
         "image_hash": storage.hash_file(path=container.image) if container else None,
         "executable_hash": storage.hash_file(path=Path(resolved)) if resolved else None,
-        "implementation": scientific.implementation_identity(),
+        "protocol_version": PROTOCOL_VERSION,
     }
     return arguments
 
@@ -262,27 +281,23 @@ def _run_optimization(
         env=builder.get_environment(),
         apptainer=container,
     )
-    return _execute(
-        workspace=workspace,
-        directory=directory,
-        command=command,
-        molecule_id=molecule_id,
-        input_id=input_id,
-        arguments=arguments,
-        timeout=timeout,
-    )
+    result = _execute(directory=directory, command=command, timeout=timeout)
+    if "error" in result:
+        return result
+    try:
+        return _save_preoptimization(
+            workspace=workspace,
+            directory=directory,
+            input_id=input_id,
+            molecule_id=molecule_id,
+            arguments=arguments,
+        )
+    except (OSError, ValueError) as error:
+        return {"error": str(error), "working_directory": str(directory)}
 
 
-def _execute(
-    *,
-    workspace: Path,
-    directory: Path,
-    command: list[str],
-    molecule_id: int,
-    input_id: str,
-    arguments: dict[str, object],
-    timeout: int,
-) -> dict[str, object]:
+def _execute(*, directory: Path, command: list[str], timeout: int) -> dict[str, object]:
+    """Execute and check convergence without any database access."""
     try:
         with (
             (directory / STDOUT_FILE).open("w") as stdout,
@@ -304,18 +319,22 @@ def _execute(
                 "error": parsed["reason"] or "xTB returned a nonzero exit status",
                 "working_directory": str(directory),
             }
-        return _save_preoptimization(
-            workspace=workspace,
-            directory=directory,
-            input_id=input_id,
-            molecule_id=molecule_id,
-            arguments=arguments,
-        )
+        return {}
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return {
             "error": f"{type(error).__name__}: {error}",
             "working_directory": str(directory),
         }
+
+
+def _optimized_xyz(*, directory: Path, input_xyz: str) -> str:
+    xyz = (directory / xtb.OPTIMIZED_FILE).read_bytes().decode()
+    frames = coordinates.ensemble(xyz)
+    if len(frames) != 1:
+        raise ValueError("xTB optimization must return one geometry")
+    if frames[0].elements != coordinates.ensemble(input_xyz)[0].elements:
+        raise ValueError("Optimization changed ordered atoms")
+    return xyz
 
 
 def _save_preoptimization(
@@ -326,14 +345,9 @@ def _save_preoptimization(
     molecule_id: int,
     arguments: dict[str, object],
 ) -> dict[str, object]:
-    xyz = (directory / xtb.OPTIMIZED_FILE).read_bytes().decode()
-    frames = coordinates.ensemble(xyz)
-    if len(frames) != 1:
-        raise ValueError("xTB optimization must return one geometry")
     with storage.connect(workspace=workspace, write=True) as db:
         parent = scientific.geometry_record(db=db, geometry_id=input_id)
-        if frames[0].elements != coordinates.ensemble(str(parent["xyz"]))[0].elements:
-            raise ValueError("Optimization changed ordered atoms")
+        xyz = _optimized_xyz(directory=directory, input_xyz=str(parent["xyz"]))
         boundary = cast(int | None, parent.get("fragment_boundary"))
         if boundary is not None:
             primary, secondary = complexes.fragments(xyz=xyz, boundary=boundary)
@@ -356,3 +370,32 @@ def _save_preoptimization(
             fragment_boundary=boundary,
         )
         return scientific.geometry_record(db=db, geometry_id=identifier)
+
+
+def _run_development(
+    *,
+    builder: command_builders.XTBCommandBuilder,
+    container: execution.ApptainerArgs | None,
+    molecular: scientific.MolecularData,
+    timeout: int,
+) -> dict[str, object]:
+    # Both native and container runs leave no input files, outputs or catalog records.
+    with tempfile.TemporaryDirectory(prefix="pfas-xtb-dev-") as temporary:
+        directory = Path(temporary).resolve()
+        (directory / builder.input_name).write_text(molecular["xyz"])
+        command = execution.build_command(
+            argv=builder.get_command(),
+            workdir=directory,
+            env=builder.get_environment(),
+            apptainer=container,
+        )
+        result = _execute(directory=directory, command=command, timeout=timeout)
+        result.pop("working_directory", None)
+        if "error" in result:
+            return result
+        try:
+            xyz = _optimized_xyz(directory=directory, input_xyz=molecular["xyz"])
+            optimized = validate_input(data=dict(molecular) | {"xyz": xyz})
+            return dict(optimized) | {"created_by": "xtb"}
+        except (OSError, ValueError) as error:
+            return {"error": str(error)}

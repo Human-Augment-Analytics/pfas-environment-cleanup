@@ -285,3 +285,17 @@ Updated 2026-12-08 during RDKit and scientific database simplification (includin
 - Preserve compatible successful embeddings across retry/reporting source changes.
   Record the actual successful method/settings separately from the original request;
   use bounded deterministic retries and validate optional Open Babel identities.
+
+- Catalog geometry provenance uses full Git SHA and dirty status, never new per-file
+  source hash dictionaries. Scientific writes require a clean checkout or explicit
+  `--force`; dirty forced execution is nonpersistent. `--no-save` enables this mode
+  on clean checkouts too. Development execution must bypass caches and all database
+  writes, return molecular JSON without unsaved IDs, and clean up temporary native
+  engine directories. Resolve `scientific.execution_policy` before any registration
+  in future calculation commands; share CLI execution options. Clean `--force`
+  bypasses caches and persists. Historical dirty results are excluded from reuse.
+  Cache identity uses scientific input, software version, effective settings and
+  protocol version, independently of Git commits. Bump the protocol version when
+  scientific generation behavior changes. Preserve historical SQLite evidence.
+- Geometry listings are concise by default; `--verbose` includes provenance and
+  `--xyz` includes coordinates. `get` remains complete molecular JSON for pipes.

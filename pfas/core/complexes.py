@@ -13,6 +13,7 @@ from qespresso_pipeline import molecular_placement
 
 DEFAULT_GAP = molecular_placement.MOLECULAR_STARTING_GAP
 PLACEMENT_METHOD = "exterior-z-extent"
+PROTOCOL_VERSION = 1
 
 
 def fragments(
@@ -71,7 +72,9 @@ def combine_geometries(
     charge: int | None = None,
     multiplicity: int | None = None,
     force: bool = False,
+    no_save: bool = False,
 ) -> dict[str, object]:
+    policy = scientific.execution_policy(force=force, no_save=no_save)
     scientific.require_current(workspace=workspace)
     if charge is not None and type(charge) is not int:
         raise ValueError("charge must be an integer")
@@ -91,6 +94,7 @@ def combine_geometries(
         charge=charge,
         multiplicity=multiplicity,
     )
+    parameters.update(policy.provenance())
     xyz = combine(
         host_xyz=str(primary["xyz"]), guest_xyz=str(secondary["xyz"]), gap=gap
     )
@@ -100,9 +104,24 @@ def combine_geometries(
             cast(int, parameters["charge"]),
             cast(int, parameters["multiplicity"]),
         )
+    if not policy.save:
+        return {
+            "smiles": primary["smiles"],
+            "secondary_smiles": secondary["smiles"],
+            "xyz": xyz,
+            "fragment_boundary": len(
+                coordinates.ensemble(str(primary["xyz"]))[0].elements
+            ),
+            "charge": parameters["charge"],
+            "multiplicity": parameters["multiplicity"],
+            "component_states": parameters["component_states"],
+            "created_by": "combine",
+        }
     with storage.connect(workspace=workspace, write=True) as db:
         cached = (
-            None if force else scientific.cached_geometry(db=db, arguments=parameters)
+            None
+            if policy.bypass_cache
+            else scientific.cached_geometry(db=db, arguments=parameters)
         )
         if cached:
             return scientific.geometry_record(db=db, geometry_id=cached["id"])
@@ -150,14 +169,17 @@ def _combined_parameters(
         "charge": total if charge is None else charge,
         "multiplicity": spin if multiplicity is None else multiplicity,
         "component_states": states,
-        "implementation": scientific.implementation_identity(),
+        "protocol_version": PROTOCOL_VERSION,
     }
 
 
-def extract_fragments(*, workspace: Path, geometry_id: str) -> list[dict[str, object]]:
+def extract_fragments(
+    *, workspace: Path, geometry_id: str, force: bool = False, no_save: bool = False
+) -> list[dict[str, object]]:
     """Preserve complex atom ordering and caller-assigned component states."""
+    policy = scientific.execution_policy(force=force, no_save=no_save)
     scientific.require_current(workspace=workspace)
-    with storage.connect(workspace=workspace, write=True) as db:
+    with storage.connect(workspace=workspace, write=policy.save) as db:
         source = scientific.geometry_record(db=db, geometry_id=geometry_id)
         if "secondary_molecule_id" not in source:
             raise ValueError("Fragment extraction requires a two-component geometry")
@@ -187,10 +209,28 @@ def extract_fragments(*, workspace: Path, geometry_id: str) -> list[dict[str, ob
                 "program": "extract",
                 "parent_geometry_id": geometry_id,
                 "fragment": position,
-                "implementation": scientific.implementation_identity(),
+                "protocol_version": PROTOCOL_VERSION,
                 **state,
+                **policy.provenance(),
             }
-            cached = scientific.cached_geometry(db=db, arguments=parameters)
+            if not policy.save:
+                smiles = db.execute(
+                    "SELECT smiles FROM molecules WHERE id=?", (molecule_id,)
+                ).fetchone()[0]
+                result.append(
+                    {
+                        "smiles": smiles,
+                        "xyz": frame.xyz,
+                        **state,
+                        "created_by": "extract",
+                    }
+                )
+                continue
+            cached = (
+                None
+                if policy.bypass_cache
+                else scientific.cached_geometry(db=db, arguments=parameters)
+            )
             identifier = (
                 cached["id"]
                 if cached

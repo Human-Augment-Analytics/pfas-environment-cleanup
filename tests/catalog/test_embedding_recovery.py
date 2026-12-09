@@ -6,7 +6,7 @@ import pytest
 from rdkit import Chem
 
 from pfas.app import scientific as terminal
-from pfas.core import embedding, migration, rdkit_geometry, workspace
+from pfas.core import embedding, migration, rdkit_geometry, scientific, workspace
 
 
 def test_fallback_order_and_settings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,11 +66,10 @@ def test_legacy_source_hash_is_compatible(
         seed=42,
         charge=None,
         multiplicity=None,
-        implementation={"old": "hash"},
     )
+    arguments.pop("protocol_version")
+    arguments["implementation"] = {"old": "hash"}
     with workspace.connect(workspace=tmp_path, write=True) as db:
-        from pfas.core import scientific
-
         identifier = scientific.insert_geometry(
             db=db,
             molecule_id=first["molecule_id"],
@@ -139,8 +138,13 @@ def test_saved_fallback_provenance_and_resume(
             ).fetchone()[0]
         )
     assert stored["seed"] == 43
-    assert stored["request"]["seed"] == 42
-    assert stored["version"] == rdkit_geometry.rdBase.rdkitVersion
+    assert "request" not in stored
+    assert stored["input_hash"] == scientific.computation_hash(
+        rdkit_geometry.effective_arguments(
+            smiles="CCO", seed=42, charge=None, multiplicity=None
+        )
+    )
+    assert stored["git_dirty"] is False
     monkeypatch.setattr(
         rdkit_geometry, "embed_worker", lambda *args: pytest.fail("cache missed")
     )

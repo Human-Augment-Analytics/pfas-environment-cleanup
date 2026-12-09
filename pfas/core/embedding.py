@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
@@ -63,16 +64,48 @@ def _save_geometry(
             "UPDATE molecules SET charge=?,multiplicity=? WHERE id=?",
             (data["charge"], data["multiplicity"], molecule_id),
         )
-        parameters = arguments | {"input_hash": scientific.computation_hash(arguments)}
         identifier = scientific.insert_geometry(
             db=db,
             molecule_id=molecule_id,
             xyz=data["xyz"],
             created_by=str(arguments["program"]),
             program_version=str(arguments["version"]),
-            parameters=parameters,
+            parameters=_generation_parameters(arguments=arguments),
         )
         return scientific.geometry_record(db=db, geometry_id=identifier)
+
+
+def _generation_parameters(*, arguments: dict[str, object]) -> dict[str, object]:
+    # Keep scientific state and concise provenance; program/version have dedicated columns.
+    request = cast(dict[str, object], arguments["request"])
+    identity = {
+        key: value
+        for key, value in request.items()
+        if key not in ("git_commit", "git_dirty")
+    }
+    parameters = {
+        key: value
+        for key, value in arguments.items()
+        if key
+        in (
+            "method",
+            "seed",
+            "protocol_version",
+            "git_commit",
+            "git_dirty",
+            "charge",
+            "multiplicity",
+            "override_error",
+        )
+    }
+    settings = arguments.get("parameters")
+    if settings:
+        parameters["settings"] = settings
+    if arguments["program"] != identity["program"]:
+        parameters["request_hash"] = scientific.computation_hash(identity)
+        identity.update(program=arguments["program"], version=arguments["version"])
+    parameters["input_hash"] = scientific.computation_hash(identity)
+    return parameters
 
 
 def _cached_geometry(
@@ -90,14 +123,27 @@ def _cached_geometry(
     )
     for row in rows:
         stored = json.loads(row["parameters_json"])
-        if "override_error" in stored:
+        if "override_error" in stored or stored.get("git_dirty") is True:
             continue
+        if row["created_by"] == "openbabel":
+            try:
+                if row["program_version"] != rdkit_geometry.openbabel_version():
+                    continue
+            except (OSError, subprocess.SubprocessError):
+                continue
+        if stored.get(
+            "request_hash", stored.get("input_hash")
+        ) == scientific.computation_hash(expected):
+            return row
         request = stored.get("request", stored)
         comparable = {
             key: value
             for key, value in request.items()
-            if key not in ("implementation", "input_hash")
+            if key not in ("implementation", "input_hash", "git_commit", "git_dirty")
         }
+        comparable.setdefault(
+            "protocol_version", rdkit_geometry.LEGACY_PROTOCOL_VERSION
+        )
         if comparable == expected:
             return row
     return None
@@ -109,12 +155,22 @@ def generate(
     value: str,
     seed: int = rdkit_geometry.DEFAULT_SEED,
     force: bool = False,
+    no_save: bool = False,
     charge: int | None = None,
     multiplicity: int | None = None,
 ) -> dict[str, object]:
     validate_settings(seed=seed, workers=1, multiplicity=multiplicity)
     if charge is not None and type(charge) is not int:
         raise ValueError("charge must be an integer")
+    policy = scientific.execution_policy(force=force, no_save=no_save)
+    if not policy.save:
+        return _generate_unsaved(
+            workspace=workspace,
+            value=value,
+            seed=seed,
+            charge=charge,
+            multiplicity=multiplicity,
+        )
     scientific.require_current(workspace=workspace)
     if not value.isdecimal():
         try:
@@ -128,12 +184,16 @@ def generate(
             seed=seed,
             charge=charge,
             multiplicity=multiplicity,
-            implementation=scientific.implementation_identity(),
         )
-        cached = None if force else _cached_geometry(db=db, arguments=arguments)
+        cached = (
+            None
+            if policy.bypass_cache
+            else _cached_geometry(db=db, arguments=arguments)
+        )
         if cached:
             result = scientific.geometry_record(db=db, geometry_id=cached["id"])
             return result | ({"candidate_id": candidate_id} if candidate_id else {})
+    arguments.update(policy.provenance())
     result = _persist(
         workspace=workspace,
         molecule_id=molecule_id,
@@ -174,10 +234,12 @@ def generate_batch(
     workers: int = 1,
     seed: int = rdkit_geometry.DEFAULT_SEED,
     force: bool = False,
+    no_save: bool = False,
     candidate_ids: Sequence[str] | None = None,
     progress: Progress | None = None,
 ) -> dict[str, object]:
     validate_settings(seed=seed, workers=workers)
+    policy = scientific.execution_policy(force=force, no_save=no_save)
     scientific.require_current(workspace=workspace)
     started = time.monotonic()
     with storage.connect(workspace=workspace) as db:
@@ -193,21 +255,29 @@ def generate_batch(
         "unresolved_molecules": [],
         "failures": [],
     }
+    if not policy.save:
+        summary["geometries"] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         pending = _submit_embeddings(
             pool=pool,
             workspace=workspace,
             subjects=subjects,
             seed=seed,
-            force=force,
+            policy=policy,
             summary=summary,
         )
         _report(summary, started, progress)
         for future in as_completed(pending):
             row, arguments = pending[future]
             result = _complete_embedding(
-                workspace=workspace, future=future, row=row, arguments=arguments
+                workspace=workspace,
+                future=future,
+                row=row,
+                arguments=arguments,
+                save=policy.save,
             )
+            if not policy.save:
+                cast(list[dict[str, object]], summary["geometries"]).append(result)
             _increment(summary, "completed")
             _count_outcome(
                 summary,
@@ -224,10 +294,9 @@ def _submit_embeddings(
     workspace: Path,
     subjects: list[sqlite3.Row],
     seed: int,
-    force: bool,
+    policy: scientific.ExecutionPolicy,
     summary: dict[str, object],
 ) -> dict[Future[rdkit_geometry.EmbeddingResult], PendingEmbedding]:
-    implementation = scientific.implementation_identity()
     pending: dict[Future[rdkit_geometry.EmbeddingResult], PendingEmbedding] = {}
     for row in subjects:
         arguments = rdkit_geometry.effective_arguments(
@@ -235,16 +304,20 @@ def _submit_embeddings(
             seed=seed,
             charge=None,
             multiplicity=None,
-            implementation=implementation,
         )
         with storage.connect(workspace=workspace) as db:
-            cached = None if force else _cached_geometry(db=db, arguments=arguments)
+            cached = (
+                None
+                if policy.bypass_cache
+                else _cached_geometry(db=db, arguments=arguments)
+            )
             if cached:
                 _increment(summary, "cache_hits")
                 _count_outcome(
                     summary, scientific.geometry_record(db=db, geometry_id=cached["id"])
                 )
                 continue
+        arguments.update(policy.provenance())
         pending[pool.submit(rdkit_geometry.embed_worker, row["smiles"], seed)] = (
             row,
             arguments,
@@ -258,11 +331,14 @@ def _complete_embedding(
     future: Future[rdkit_geometry.EmbeddingResult],
     row: sqlite3.Row,
     arguments: dict[str, object],
+    save: bool,
 ) -> dict[str, object]:
     try:
         outcome = future.result()
     except Exception as error:  # noqa: BLE001 - worker boundary preserves structured failures
         outcome: rdkit_geometry.EmbeddingResult = {"error": str(error)}
+    if not save:
+        return _unsaved_embedding(result=outcome, charge=None, multiplicity=None)
     return _persist(
         workspace=workspace,
         molecule_id=row["molecule_id"],
@@ -284,7 +360,11 @@ def _count_outcome(summary: dict[str, object], result: dict[str, object]) -> Non
         if result["multiplicity"] is None:
             _increment(summary, "unresolved_states")
             cast(list[dict[str, object]], summary["unresolved_molecules"]).append(
-                {key: result[key] for key in ("molecule_id", "geometry_id", "smiles")}
+                {
+                    key: result[key]
+                    for key in ("molecule_id", "geometry_id", "smiles")
+                    if key in result
+                }
             )
 
 
@@ -316,3 +396,53 @@ def status(*, workspace: Path) -> dict[str, int]:
         "incomplete_geometries": total - generated,
         "unresolved_or_missing_state": total - resolved,
     }
+
+
+def _unsaved_embedding(
+    *,
+    result: rdkit_geometry.EmbeddingResult,
+    charge: int | None,
+    multiplicity: int | None,
+) -> dict[str, object]:
+    if "error" in result:
+        return {"error": result["error"]}
+    data: dict[str, object] = dict(result["data"])
+    if charge is not None:
+        data["charge"] = charge
+    if multiplicity is not None:
+        data["multiplicity"] = multiplicity
+    if data["charge"] is not None and data["multiplicity"] is not None:
+        try:
+            coordinates.validate_spin(
+                coordinates.ensemble(str(data["xyz"]))[0],
+                cast(int, data["charge"]),
+                cast(int, data["multiplicity"]),
+            )
+        except ValueError as error:
+            return dict(result["data"]) | {"error": str(error)}
+    return data | {"created_by": result.get("provenance", {}).get("program", "rdkit")}
+
+
+def _generate_unsaved(
+    *,
+    workspace: Path,
+    value: str,
+    seed: int,
+    charge: int | None,
+    multiplicity: int | None,
+) -> dict[str, object]:
+    smiles = value
+    if value.isdecimal():
+        with storage.connect(workspace=workspace) as db:
+            row = db.execute(
+                "SELECT m.smiles FROM candidates c JOIN molecules m ON m.id=c.molecule_id WHERE c.id=?",
+                (value,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Unknown cluster candidate: {value}")
+            smiles = row["smiles"]
+    return _unsaved_embedding(
+        result=rdkit_geometry.embed_worker(smiles, seed),
+        charge=charge,
+        multiplicity=multiplicity,
+    )

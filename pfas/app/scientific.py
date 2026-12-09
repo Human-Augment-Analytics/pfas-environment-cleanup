@@ -57,6 +57,7 @@ def rdkit(
     workers: int | None,
     seed: int | None,
     force: bool,
+    no_save: bool = False,
     charge: int | None,
     multiplicity: int | None,
 ) -> dict[str, object]:
@@ -69,6 +70,7 @@ def rdkit(
             or workers is not None
             or seed is not None
             or force
+            or no_save
             or charge is not None
             or multiplicity is not None
         ):
@@ -84,6 +86,7 @@ def rdkit(
             workers=1 if workers is None else workers,
             seed=rdkit_geometry.DEFAULT_SEED if seed is None else seed,
             force=force,
+            no_save=no_save,
             progress=BatchProgress(),
         )
     if not value or workers is not None:
@@ -93,12 +96,13 @@ def rdkit(
         value=value,
         seed=rdkit_geometry.DEFAULT_SEED if seed is None else seed,
         force=force,
+        no_save=no_save,
         charge=charge,
         multiplicity=multiplicity,
     )
     if result.get("multiplicity") is None and "error" not in result:
         print(
-            "Electronic state unresolved; geometry retained; xTB requires an explicit state.",
+            "Electronic state unresolved; xTB requires an explicit state.",
             file=sys.stderr,
         )
     return result
@@ -122,13 +126,19 @@ def get_geometry(
 
 
 def list_geometries(
-    *, workspace: Path | None, candidate_id: str
+    *,
+    workspace: Path | None,
+    candidate_id: str,
+    verbose: bool = False,
+    xyz: bool = False,
 ) -> list[dict[str, object]]:
     return [
         dict(row)
         for row in scientific.list_geometries(
             workspace=storage.read_workspace(workspace=workspace),
             candidate_id=candidate_id,
+            verbose=verbose,
+            xyz=xyz,
         )
     ]
 
@@ -141,7 +151,7 @@ def add_parsers(groups: argparse._SubParsersAction) -> None:
     parser.add_argument("--all", dest="all_candidates", action="store_true")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--seed", type=int)
-    parser.add_argument("--force", action="store_true")
+    add_execution_options(parser)
     parser.add_argument("--charge", type=int)
     parser.add_argument("--multiplicity", type=int)
     parser.set_defaults(func=rdkit)
@@ -156,6 +166,7 @@ def xtb(
     image: Path | None,
     container_executable: str,
     force: bool,
+    no_save: bool = False,
     timeout: int,
     optimize: bool,
 ) -> dict[str, object]:
@@ -175,6 +186,7 @@ def xtb(
         image=image,
         container_executable=container_executable,
         force=force,
+        no_save=no_save,
         timeout=timeout,
     )
 
@@ -189,7 +201,7 @@ def xtb_parser(groups: argparse._SubParsersAction) -> None:
     parser.add_argument("--runtime", choices=("native", "apptainer"), default="native")
     parser.add_argument("--image", type=Path)
     parser.add_argument("--container-executable", default="apptainer")
-    parser.add_argument("--force", action="store_true")
+    add_execution_options(parser)
     parser.add_argument("--timeout", type=int, default=scientific.DEFAULT_XTB_TIMEOUT)
     parser.set_defaults(func=xtb)
 
@@ -203,6 +215,7 @@ def combine(
     charge: int | None,
     multiplicity: int | None,
     force: bool,
+    no_save: bool = False,
 ) -> dict[str, object]:
     from pfas.core import complexes
 
@@ -214,6 +227,7 @@ def combine(
         charge=charge,
         multiplicity=multiplicity,
         force=force,
+        no_save=no_save,
     )
 
 
@@ -230,15 +244,35 @@ def combine_parser(groups: argparse._SubParsersAction) -> None:
     )
     parser.add_argument("--charge", type=int)
     parser.add_argument("--multiplicity", type=int)
-    parser.add_argument("--force", action="store_true")
+    add_execution_options(parser)
     parser.set_defaults(func=combine)
 
 
 def extract_fragments(
-    *, workspace: Path | None, identifier: str
+    *,
+    workspace: Path | None,
+    identifier: str,
+    force: bool = False,
+    no_save: bool = False,
 ) -> list[dict[str, object]]:
     from pfas.core import complexes
 
     return complexes.extract_fragments(
-        workspace=storage.workspace_path(workspace=workspace), geometry_id=identifier
+        workspace=storage.workspace_path(workspace=workspace),
+        geometry_id=identifier,
+        force=force,
+        no_save=no_save,
+    )
+
+
+def add_execution_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Bypass cache; dirty checkouts execute without saving",
+    )
+    parser.add_argument(
+        "--no-save",
+        action="store_true",
+        help="Execute without database writes or cache reuse",
     )

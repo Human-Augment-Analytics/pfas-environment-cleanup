@@ -110,10 +110,10 @@ not a ground-state determination. The clustering dataset's `Charge` feature is
 never used as molecular charge. Disconnected fragments use RDKit's embedding
 defaults; their relative arrangement is not a prepared host–guest pose.
 
-Each geometry records RDKit version, effective ETKDG settings, seed, effective
-charge/multiplicity and relevant implementation source hashes in parameters JSON.
-A SHA-256 key over canonical effective-computation JSON enables cache reuse and
-accounts for uncommitted implementation changes. Individual `--charge` and
+Each geometry records program/version in dedicated columns and concise method,
+seed, protocol version, Git commit/status and effective state provenance. Nondefault
+fallback settings are retained. A SHA-256 key over canonical scientific input and
+effective parameters enables reuse independently of Git commits. Individual `--charge` and
 `--multiplicity` overrides affect only that geometry's preparation parameters;
 they never replace molecular defaults inferred from SMILES. Valid geometries with
 unresolved state are retained and reported; xTB requires a resolved state.
@@ -212,7 +212,8 @@ A scientific energy/interaction CLI and derived-energy references are deferred;
 no interaction energies are inferred from this preparation path.
 
 Cache identity includes input parent ID/hash, state, method, CPUs, observed version,
-software/image identity and implementation hashes. Unknown xTB versions disable
+software/image identity and an explicit protocol version. Git commit/status are
+provenance and do not enter the cache key. Unknown xTB versions disable
 reuse. External native libraries and arbitrary xTB parameter-directory contents
 are not completely fingerprinted; use `--force` after changing them. Actual
 native/Apptainer scientific execution still needs a suitable installed engine.
@@ -291,3 +292,28 @@ imported. Historical scientific records remain queryable and are not interpreted
 as missing results. No legacy table or artifact was deleted. Other engines,
 scientific energy/derived interaction workflows and dashboard redesign remain
 outside this implementation. See [validation and example records](scientific-validation.md).
+
+### Source provenance and geometry browsing
+
+Generation (`rdkit`, `combine`, `geometries split`) and xTB calculations inspect
+`git rev-parse HEAD` and `git status --porcelain` before execution. A dirty tree
+requires `--force`, which enables nonpersistent development mode with a warning
+on stderr. Development execution never writes database records or reuses computed
+results. `--no-save` enables the same mode on a clean checkout; dirty checkouts
+still require `--force`. On clean checkouts, `--force` alone bypasses the cache and
+persists new results with full Git commit/status provenance. Git inspection failure refuses execution. These commands never
+commit or stash changes. Queries and exports do not require a clean checkout.
+
+RDKit reuse depends on scientific input, RDKit version, effective parameters and
+an explicit generation protocol version, not the Git commit. Compatible historical
+records remain available without migration or regeneration. Historical dirty results
+are excluded from automatic cache reuse. Development results are molecular JSON
+without identifiers for unsaved entities. xTB uses temporary working directories
+and cleans them up on success or failure; no input identity or geometry is registered.
+RDKit batch development runs return unsaved molecular JSON in the summary’s
+`geometries` list, with zero cache hits.
+
+`geometries list CANDIDATE_ID` shows identities, program/version, lineage, state
+and creation time. Add `--verbose` for complete stored provenance and `--xyz` for
+coordinates (the flags are independent). `geometries get` returns complete
+molecular JSON for engine pipes; `geometries export ID` emits raw XYZ.

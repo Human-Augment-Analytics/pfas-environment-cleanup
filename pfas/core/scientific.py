@@ -4,7 +4,9 @@ import getpass
 import hashlib
 import json
 import sqlite3
+import sys
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NotRequired, TypedDict
@@ -38,24 +40,50 @@ def digest(text: str) -> str:
 
 
 def computation_hash(arguments: dict[str, object]) -> str:
-    return digest(candidates.encode(value=arguments))
+    return digest(
+        candidates.encode(
+            value={
+                key: value
+                for key, value in arguments.items()
+                if key not in ("git_commit", "git_dirty", "implementation")
+            }
+        )
+    )
 
 
-def implementation_identity() -> dict[str, str]:
-    # Include uncommitted implementation bytes, including reused validators/builders.
-    root = Path(__file__).parents[2]
-    paths = [*Path(__file__).parent.glob("*.py"), *Path(__file__).parent.glob("*.sql")]
-    paths += [
-        root / "qespresso_pipeline/molecular_placement.py",
-        root / "dashboard/core/chemistry/interaction.py",
-    ]
-    paths += list((root / "engines").rglob("*.py"))
-    paths += list((root / "engine_cli").glob("*.py"))
-    paths += list((root / "dashboard/core/chemistry/engine_adapters").glob("*.py"))
-    return {
-        str(path.relative_to(root)): storage.hash_file(path=path)
-        for path in sorted(paths)
-    }
+@dataclass(frozen=True, kw_only=True)
+class ExecutionPolicy:
+    git_commit: str
+    git_dirty: bool
+    save: bool
+    bypass_cache: bool
+
+    def provenance(self) -> dict[str, object]:
+        return {"git_commit": self.git_commit, "git_dirty": self.git_dirty}
+
+
+def execution_policy(*, force: bool = False, no_save: bool = False) -> ExecutionPolicy:
+    """Resolve policy before any computational registration, cache lookup or execution."""
+    state = metadata.repository_state(repository=Path(__file__).parents[2])
+    revision, dirty = state["revision"], state["dirty"]
+    if not isinstance(revision, str) or type(dirty) is not bool:
+        raise ValueError("Cannot determine Git commit and working tree status")
+    if dirty and not force:
+        raise ValueError("Git working tree is dirty; supply --force to execute")
+    save = not (dirty or no_save)
+    if not save:
+        reason = (
+            "dirty Git tree; exact source reproducibility is not guaranteed; "
+            if dirty
+            else ""
+        )
+        print(
+            f"Warning: nonpersistent development mode; {reason}no database writes or cache reuse.",
+            file=sys.stderr,
+        )
+    return ExecutionPolicy(
+        git_commit=revision, git_dirty=dirty, save=save, bypass_cache=force or not save
+    )
 
 
 def require_current(*, workspace: Path) -> None:
@@ -153,7 +181,8 @@ def cached_geometry(
 ) -> sqlite3.Row | None:
     return db.execute(
         """SELECT * FROM geometries WHERE created_by=?
-        AND json_extract(parameters_json,'$.input_hash')=? ORDER BY rowid DESC LIMIT 1""",
+        AND json_extract(parameters_json,'$.input_hash')=?
+        AND coalesce(json_extract(parameters_json,'$.git_dirty'),0)=0 ORDER BY rowid DESC LIMIT 1""",
         (arguments["program"], computation_hash(arguments)),
     ).fetchone()
 
@@ -296,13 +325,35 @@ def get_geometry(
 
 
 def list_geometries(
-    *, workspace: Path, candidate_id: str
-) -> list[dict[str, candidates.JSON]]:
+    *, workspace: Path, candidate_id: str, verbose: bool = False, xyz: bool = False
+) -> list[dict[str, object]]:
     with storage.connect(workspace=workspace) as db:
-        return candidates.records(
-            db=db,
-            sql="""SELECT g.id,g.molecule_id,g.created_at,g.xyz_hash,g.created_by,g.program_version,g.secondary_molecule_id,g.fragment_boundary,g.parent_geometry_id,g.secondary_parent_geometry_id,g.parameters_json
-            FROM geometries g JOIN candidates c ON c.molecule_id=g.molecule_id WHERE c.id=?
-            ORDER BY g.created_at,g.id""",
-            args=(candidate_id,),
-        )
+        rows = db.execute(
+            """SELECT g.id FROM geometries g JOIN candidates c ON c.molecule_id=g.molecule_id
+            WHERE c.id=? ORDER BY g.created_at,g.id""",
+            (candidate_id,),
+        ).fetchall()
+        result = []
+        for row in rows:
+            record = geometry_record(db=db, geometry_id=row["id"])
+            details = candidates.records(
+                db=db, sql="SELECT * FROM geometries WHERE id=?", args=(row["id"],)
+            )[0]
+            record.update(
+                program_version=details["program_version"],
+                created_at=details["created_at"],
+            )
+            if verbose:
+                record = dict(details) | record
+            else:
+                record.pop("component_states", None)
+            if not xyz:
+                record.pop("xyz", None)
+            result.append(
+                {
+                    key: value
+                    for key, value in record.items()
+                    if verbose or value is not None
+                }
+            )
+        return result

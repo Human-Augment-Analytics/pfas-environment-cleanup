@@ -203,17 +203,19 @@ printf '| TOTAL ENERGY -5.0 Eh\\nconvergence criteria satisfied\\nGEOMETRY OPTIM
     )
     prefix = [sys.executable, "-m", "pfas", "--workspace", str(catalog)]
     with subprocess.Popen(
-        prefix + ["rdkit", "CCO"], stdout=subprocess.PIPE, text=True
+        prefix + ["geometries", "get", "--geometry-id", str(data["geometry_id"])],
+        stdout=subprocess.PIPE,
+        text=True,
     ) as producer:
         piped = subprocess.run(
-            prefix + ["xtb", "--optimize", "--executable", str(executable)],
+            prefix + ["xtb", "--optimize", "--force", "--executable", str(executable)],
             stdin=producer.stdout,
             capture_output=True,
             text=True,
             check=True,
         )
     assert producer.returncode == 0
-    assert json.loads(piped.stdout) == optimized
+    assert json.loads(piped.stdout)["xyz"] == optimized["xyz"]
     executable.write_text(
         executable.read_text().replace(
             "GEOMETRY OPTIMIZATION CONVERGED", "not converged"

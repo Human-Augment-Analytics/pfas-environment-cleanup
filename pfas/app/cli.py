@@ -128,11 +128,16 @@ def geometry_parsers(groups: argparse._SubParsersAction) -> None:
     query.set_defaults(func=scientific_cli.get_geometry)
     query = geometry.add_parser("list")
     query.add_argument("candidate_id")
+    query.add_argument(
+        "--verbose", action="store_true", help="Include complete provenance"
+    )
+    query.add_argument("--xyz", action="store_true", help="Include XYZ coordinates")
     query.set_defaults(func=scientific_cli.list_geometries)
     split = geometry.add_parser(
         "split", help="Extract ordered component geometries from a complex"
     )
     split.add_argument("identifier")
+    scientific_cli.add_execution_options(split)
     split.set_defaults(func=scientific_cli.extract_fragments)
     ensemble = groups.add_parser("ensembles").add_subparsers(required=True)
     add = ensemble.add_parser("add")

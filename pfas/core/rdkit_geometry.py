@@ -15,6 +15,8 @@ from pfas.core import coordinates, scientific
 DEFAULT_SEED = 42
 MAX_SEED = 2**31 - 1
 METHOD = "ETKDGv3"
+LEGACY_PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = LEGACY_PROTOCOL_VERSION
 ALTERNATIVE_SEED_OFFSETS = (1, 17, 101)
 EMBED_TIMEOUT_SECONDS = 5
 FALLBACK_MAX_ITERATIONS = 1000
@@ -151,7 +153,12 @@ def _embed(
                     "version": rdBase.rdkitVersion,
                     "method": METHOD,
                     "seed": parameters.randomSeed,
-                    "parameters": settings,
+                    "parameters": {
+                        key: value
+                        for key, value in settings.items()
+                        if key in ("useRandomCoords", "maxIterations")
+                        and value not in ("false", "0", False, 0)
+                    },
                 }
             counts = (
                 parameters.GetFailureCounts()
@@ -194,13 +201,7 @@ def _openbabel(
         if molecule is None:
             raise ValueError("Open Babel produced an invalid MOL file")
         _verify_identity(original=original, molecule=molecule)
-        version = subprocess.run(
-            ["obabel", "-V"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=OBABEL_TIMEOUT_SECONDS,
-        ).stdout.strip()
+        version = openbabel_version()
         data = _validated_data(
             smiles=smiles, molecule=molecule, charge=charge, multiplicity=multiplicity
         )
@@ -211,6 +212,16 @@ def _openbabel(
             "seed": None,
             "parameters": {"gen3d": True, "conformer": False},
         }
+
+
+def openbabel_version() -> str:
+    return subprocess.run(
+        ["obabel", "-V"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=OBABEL_TIMEOUT_SECONDS,
+    ).stdout.strip()
 
 
 def _verify_identity(*, original: Chem.Mol, molecule: Chem.Mol) -> None:
@@ -250,7 +261,6 @@ def effective_arguments(
     seed: int,
     charge: int | None,
     multiplicity: int | None,
-    implementation: dict[str, str],
 ) -> dict[str, object]:
     try:
         default_charge, default_spin = electronic_state(smiles=smiles)
@@ -270,5 +280,5 @@ def effective_arguments(
         "parameters": json.loads(rdDistGeom.EmbedParametersToJSON(parameters)),
         "charge": default_charge if charge is None else charge,
         "multiplicity": default_spin if multiplicity is None else multiplicity,
-        "implementation": implementation,
+        "protocol_version": PROTOCOL_VERSION,
     }
