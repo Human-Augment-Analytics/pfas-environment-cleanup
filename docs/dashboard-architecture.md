@@ -168,3 +168,11 @@ Their docstrings identify the compatibility or auditability reason for keeping
 those declarations together; they are not used to justify nested execution
 logic. The project guidance and running preferences record state the short
 function and block-comment rules explicitly.
+# Scientific catalog boundary
+
+Candidate identity and source-row reads now use `pfas.core.candidates` and SQLite.
+Ordered XYZ validation lives in `pfas.core.coordinates`; the dashboard retains a
+compatibility import for its reviewed preparation/lifecycle consumers. Scientific
+catalog queries work without this dashboard. The existing task store still owns
+managed execution and its results; no result dual-writing was introduced. See
+[the catalog architecture and remaining integration boundaries](scientific-catalog.md).

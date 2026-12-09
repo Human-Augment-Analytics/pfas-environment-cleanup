@@ -1,5 +1,17 @@
 # PFAS Adsorbent Search
 
+The [scientific catalog and CLI](docs/scientific-catalog.md) now provide SQLite
+candidate queries without a dashboard or runtime CSV dependency:
+
+```bash
+python -m pfas candidates show 500 501
+python -m pfas --workspace /persistent/pfas catalog init
+```
+
+This first integration includes all 1,000 candidates, geometry/ensemble evidence
+and a read-only legacy preflight. Calculation preparation, catalog execution
+commands and managed-job/result migration remain documented follow-up work.
+
 ## Setup
 
 This repository ships **three** conda environment files, one per workflow. Create only the one you need.

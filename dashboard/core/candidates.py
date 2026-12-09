@@ -1,27 +1,20 @@
-import csv
+from typing import cast
 
-from dashboard.core import config as configuration
 from dashboard.core import models
+from pfas.core import candidates as catalog
+from pfas.core import workspace
 
 
 def load() -> list[models.CandidateRecord]:
-    with (configuration.ROOT / "shivani_ml_models/cluster_centers.csv").open(
-        newline=""
-    ) as stream:
-        return [
-            {
-                "id": row["cluster"],
-                "fields": row,
-                "cid": row["medoid_CID"],
-                "smiles": row["medoid_SMILES"],
-            }
-            for row in csv.DictReader(stream)
-        ]
+    return cast(
+        list[models.CandidateRecord],
+        catalog.dashboard_candidates(workspace=workspace.read_workspace()),
+    )
 
 
 TFA: models.CandidateRecord = {
-    "id": "tfa",
-    "cid": "8442",
-    "smiles": "O=C(O)C(F)(F)F",
-    "fields": {"name": "Neutral trifluoroacetic acid", "formula": "C2HF3O2"},
+    "id": catalog.REFERENCE_ID,
+    "cid": catalog.REFERENCE_CID,
+    "smiles": catalog.REFERENCE_SMILES,
+    "fields": catalog.REFERENCE_FIELDS,
 }

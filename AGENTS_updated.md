@@ -234,3 +234,22 @@ Updated 2026-12-08 during CLI-first application integration:
 - These integration instructions supersede the earlier task-specific instruction
   to stop before dashboard integration. Persisted existing-allocation execution
   still needs a reviewed resource model; command composition alone is insufficient.
+
+Updated 2026-12-08 during scientific catalog integration:
+
+- Keep scientific identities, coordinate evidence and candidate queries independent
+  of the dashboard, HTTP services and managed execution. Use explicit SQLite and
+  transactions; the job manager retains execution lifecycle ownership.
+- Preserve raw cluster descriptors as source evidence; never infer representative
+  charge or spin from cluster-average features. References are molecular identities,
+  not synthetic clustering candidates.
+- Keep exact ordered geometry bytes separate from electronic state and preserve
+  ensemble order. System labels and matching element lists do not prove chemistry.
+- Scientific workspace paths must relocate together. Archive immutable bytes by
+  content hash and keep execution/staging out of the artifact tree.
+- Initialize persistent workspaces explicitly. A shipped read-only complete seed
+  preserves fresh-checkout candidate browsing without runtime CSV reads; explicit
+  workspace configuration must fail visibly rather than fall back silently.
+- Advance through tested vertical slices. Mark schema-only entities and deferred
+  integrations explicitly; never report absent scientific history as a negative
+  scientific finding or command construction as scientific runtime validation.
