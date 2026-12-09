@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import warnings
 from collections import Counter
 from pathlib import Path
 from typing import cast
@@ -166,15 +167,8 @@ def optimize(
         )
     if timeout < 1:
         raise ValueError("timeout must be positive")
-    # Development execution validates molecular data without opening a writable catalog.
-    molecule_id, input_id = None, None
-    if policy.save:
-        scientific.require_current(workspace=workspace)
-        molecule_id, input_id, molecular = register_input(
-            workspace=workspace, data=data
-        )
-    else:
-        molecular = validate_input(data=data)
+    # Validate input and runtime before registering data or creating run files.
+    molecular = validate_input(data=data)
     builder = command_builders.XTBCommandBuilder(
         input_file=Path(base.SOURCE_FILE),
         input_name=base.SOURCE_FILE,
@@ -189,6 +183,7 @@ def optimize(
         if image
         else None
     )
+    _require_available(builder=builder, container=container)
     if not policy.save:
         result = _run_development(
             builder=builder, container=container, molecular=molecular, timeout=timeout
@@ -196,11 +191,12 @@ def optimize(
         if "component_states" in data and "error" not in result:
             result["component_states"] = data["component_states"]
         return result
+    scientific.require_current(workspace=workspace)
+    molecule_id, input_id, molecular = register_input(workspace=workspace, data=data)
     arguments = _optimization_arguments(
         builder=builder, molecular=molecular, container=container
     )
     arguments.update(policy.provenance())
-    assert molecule_id is not None and input_id is not None
     arguments["parent_geometry_id"] = input_id
     with storage.connect(workspace=workspace) as db:
         parent = scientific.geometry_record(db=db, geometry_id=input_id)
@@ -222,6 +218,26 @@ def optimize(
         input_id=input_id,
         arguments=arguments,
         timeout=timeout,
+    )
+
+
+def _require_available(
+    *,
+    builder: command_builders.XTBCommandBuilder,
+    container: execution.ApptainerArgs | None,
+) -> None:
+    # Convert probe diagnostics into one CLI error, retaining runtime failure details.
+    with warnings.catch_warnings(record=True) as diagnostics:
+        warnings.simplefilter("always", RuntimeWarning)
+        available = execution.is_available(builder=builder, apptainer=container)
+    if available:
+        return
+    runtime = "apptainer" if container else "native"
+    details = "\n".join(str(item.message).strip() for item in diagnostics)
+    raise ValueError(
+        f"xTB executable unavailable in the {runtime} runtime: {builder.executable}.\n"
+        "Specify --executable PATH or --runtime apptainer --image PATH."
+        + (f"\n{details}" if details else "")
     )
 
 
@@ -306,6 +322,13 @@ def _execute(*, directory: Path, command: list[str], timeout: int) -> dict[str, 
             process = subprocess.run(
                 command, stdout=stdout, stderr=stderr, timeout=timeout, check=False
             )
+        if process.returncode:
+            diagnostics = (directory / STDERR_FILE).read_text().strip()
+            return {
+                "error": f"xTB exited with status {process.returncode}"
+                + (f": {diagnostics}" if diagnostics else ""),
+                "working_directory": str(directory),
+            }
         parsed = xtb.parse(
             Operation.OPTIMIZATION,
             output.CalculationArtifacts(
@@ -314,9 +337,9 @@ def _execute(*, directory: Path, command: list[str], timeout: int) -> dict[str, 
                 (directory / STDERR_FILE).read_text(),
             ),
         )
-        if process.returncode or not parsed["accepted"]:
+        if not parsed["accepted"]:
             return {
-                "error": parsed["reason"] or "xTB returned a nonzero exit status",
+                "error": parsed["reason"] or "xTB scientific output validation failed",
                 "working_directory": str(directory),
             }
         return {}

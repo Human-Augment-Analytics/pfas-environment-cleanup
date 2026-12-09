@@ -1,5 +1,12 @@
 # Running project coding preferences
 
+Updated 2026-12-08 during scientific CLI failure handling:
+
+- Check executable availability in the selected runtime using the existing builder
+  probes before executing scientific calculations. Stop on nonzero process status
+  before scientific output validation, preserve process diagnostics, and return a
+  nonzero CLI exit status for failures.
+
 Updated 2026-11-20 during output-driven continuation work:
 
 - Treat coordinate continuation and electronic checkpoint restart as separate

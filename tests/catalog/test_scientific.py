@@ -1,5 +1,6 @@
 """Real RDKit and SQLite integration; xTB execution uses inexpensive native fixtures."""
 
+import io
 import json
 import sqlite3
 import subprocess
@@ -229,6 +230,99 @@ printf '| TOTAL ENERGY -5.0 Eh\\nconvergence criteria satisfied\\nGEOMETRY OPTIM
     with workspace.connect(workspace=catalog) as db:
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM geometries").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("runtime", ["native", "apptainer"])
+@pytest.mark.parametrize("no_save", [False, True])
+def test_xtb_missing_executable_stops_before_version_and_execution(
+    catalog: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    runtime: str,
+    no_save: bool,
+) -> None:
+    data = embedding.generate(workspace=catalog, value="O")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(data)))
+
+    def forbidden(**kwargs: object) -> None:
+        pytest.fail("Unavailable engine reached version probing or execution")
+
+    monkeypatch.setattr(optimization.execution, "get_version", forbidden)
+    monkeypatch.setattr(optimization, "_execute", forbidden)
+    before = (catalog / workspace.DATABASE_FILE).read_bytes()
+    arguments = [
+        "--workspace",
+        str(catalog),
+        "xtb",
+        "--optimize",
+        "--executable",
+        str(tmp_path / "missing-xtb"),
+        "--runtime",
+        runtime,
+    ]
+    if no_save:
+        arguments.append("--no-save")
+    if runtime == "apptainer":
+        # A host executable must not establish availability inside the image.
+        arguments[arguments.index("--executable") + 1] = sys.executable
+        image = tmp_path / "fixture.sif"
+        image.touch()
+        launcher = tmp_path / "apptainer-fixture"
+        launcher.write_text(
+            "#!/bin/sh\necho 'container executable missing' >&2\nexit 127\n"
+        )
+        launcher.chmod(0o755)
+        arguments.extend(
+            ["--image", str(image), "--container-executable", str(launcher)]
+        )
+    assert cli.main_from_argv(argv=arguments) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"unavailable in the {runtime} runtime" in captured.err
+    assert "--executable PATH" in captured.err
+    assert "RuntimeWarning" not in captured.err
+    assert not (catalog / optimization.RUN_DIRECTORY).exists()
+    assert (catalog / workspace.DATABASE_FILE).read_bytes() == before
+
+
+@pytest.mark.parametrize("no_save", [False, True])
+def test_xtb_nonzero_exit_skips_scientific_validation(
+    catalog: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    no_save: bool,
+) -> None:
+    data = embedding.generate(workspace=catalog, value="O")
+    executable = tmp_path / "failed-xtb"
+    executable.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then echo "xtb version 6.7.1"; exit 0; fi\n'
+        "echo 'calculation failed' >&2\nexit 42\n"
+    )
+    executable.chmod(0o755)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Failed process reached scientific output validation")
+
+    monkeypatch.setattr(optimization.xtb, "parse", forbidden)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(data)))
+    arguments = [
+        "--workspace",
+        str(catalog),
+        "xtb",
+        "--optimize",
+        "--executable",
+        str(executable),
+    ]
+    if no_save:
+        arguments.append("--no-save")
+    assert cli.main_from_argv(argv=arguments) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] == "xTB exited with status 42: calculation failed"
+    if not no_save:
+        assert (Path(result["working_directory"]) / optimization.STDERR_FILE).is_file()
 
 
 def test_cli_results_and_invalid_options(
