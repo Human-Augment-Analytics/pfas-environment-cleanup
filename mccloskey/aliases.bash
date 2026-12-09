@@ -2,6 +2,16 @@
 PF_ALIASES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 alias pf_cli_engine='uv run --no-default-groups python -m engine_cli'
 alias pf_cli='uv run --no-default-groups python -m pfas'
+alias pf_aliases='nvim mccloskey/aliases.bash'
+pf_view() (
+    set -o pipefail
+    tmp=$(mktemp --suffix=.xyz)
+    trap 'rm -f "$tmp"' EXIT
+
+    pf_cli geometries get "$@" | jq -er '.xyz' > "$tmp" &&
+        uvx moltui "$tmp"
+)
+
 pf_print_line() {
     awk -v n="$1" 'NR == n'
 }
